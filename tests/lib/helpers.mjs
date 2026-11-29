@@ -97,3 +97,35 @@ export async function litFraction(page, sharp) {
   }
   return lit / n;
 }
+
+// Where the model is drawn, against the space left over for it (Layout.free).
+// Returns { free, model, zoom } in CSS pixels, or null before the 3D is ready.
+export function modelFrame(page) {
+  return page.evaluate(() => {
+    const th = window.App.three;
+    if (!th || !th.fitPoints || !th.fitPoints.length) return null;
+    const cam = th.camera; cam.updateMatrixWorld();
+    const W = innerWidth, H = innerHeight, v = new THREE.Vector3();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of th.fitPoints) {
+      v.copy(p).project(cam);
+      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const f = window.App.Layout.free;
+    return { free: { x: f.x, y: f.y, w: f.w, h: f.h }, model: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, zoom: th.zoom };
+  });
+}
+
+// Problems with the framing when the child has not zoomed: the whole shuttle
+// should sit inside the space left over, and not be shrunk to a speck.
+export async function framingProblems(page, what = '') {
+  const f = await modelFrame(page);
+  if (!f) return [];
+  const { free, model } = f, tol = 4, out = [];
+  const r = (n) => Math.round(n);
+  const desc = `model ${r(model.x)},${r(model.y)} ${r(model.w)}x${r(model.h)} in free ${r(free.x)},${r(free.y)} ${r(free.w)}x${r(free.h)} (zoom ${f.zoom.toFixed(2)})`;
+  if (model.x < free.x - tol || model.y < free.y - tol || model.x + model.w > free.x + free.w + tol || model.y + model.h > free.y + free.h + tol) out.push(`${what}shuttle cut off or under the card: ${desc}`);
+  if (model.w < free.w * 0.35 && model.h < free.h * 0.35) out.push(`${what}shuttle too small: ${desc}`);
+  return out;
+}

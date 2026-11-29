@@ -107,4 +107,27 @@ export default [
       assert((await state(page)).card === 'orbiter', 'keys work again after mashing stops');
     },
   },
+  {
+    name: 'a Return flurry counts once, and Space on a focused button steps once',
+    run: async (t) => {
+      const page = await viewer(t);
+      await page.click('#tourBtn');
+      await page.click('#nextBtn'); // focus is now on the green button
+      assert((await state(page)).card === 'tank', 'tour at the tank');
+      await pause(page, 900);
+      await page.keyboard.press('Space');
+      assert((await state(page)).card === 'boosters', 'Space with Next focused moved one step, card is ' + (await state(page)).card);
+      await pause(page, 900);
+      for (let i = 0; i < 6; i++) { await page.keyboard.press('Enter'); await pause(page, 100); }
+      assert((await state(page)).card === null, 'Return closed the card');
+      await pause(page, 900);
+      await page.keyboard.press('Space');
+      assert((await state(page)).card === 'engines', 'the tour carries on after Back, card is ' + (await state(page)).card);
+      await page.focus('#readBtn');
+      await pause(page, 900);
+      await page.keyboard.press('Enter');
+      assert((await state(page)).card === null, 'Return on the focused blue button is still back');
+      assert(!page.errors.length, page.errors.join(' | '));
+    },
+  },
 ];

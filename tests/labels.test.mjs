@@ -74,4 +74,31 @@ export default [
       assert(moved.length <= 1, 'names jumped side: ' + moved.join(', '));
     },
   },
+  {
+    name: 'scrolling or dragging over a name still turns and zooms the shuttle',
+    run: async (t) => {
+      // Names sit all over the shuttle. A wheel, pinch or drag that starts on
+      // one should still move the shuttle, or the child finds it stuck.
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      const dist = () => page.evaluate(() => window.App.three.camera.position.distanceTo(window.App.three.controls.target));
+      const box = await page.locator('#labels .name:not([hidden])').first().boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      const d0 = await dist();
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, 400);
+      await page.mouse.wheel(0, 400);
+      await settle(page); await settle(page);
+      const d1 = await dist();
+      const pos0 = await page.evaluate(() => window.App.three.camera.position.toArray());
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x + 80, y + 30, { steps: 8 }); await page.mouse.up();
+      await settle(page); await settle(page);
+      const turned = await page.evaluate((p) => window.App.three.camera.position.distanceTo(new THREE.Vector3(...p)), pos0);
+      const problems = [];
+      if (Math.abs(d1 - d0) < 0.5) problems.push(`the wheel over a name did not zoom (distance ${d0.toFixed(1)} -> ${d1.toFixed(1)})`);
+      if (turned < 0.5) problems.push('a drag starting on a name did not turn the shuttle');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
 ];

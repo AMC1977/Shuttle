@@ -1,6 +1,6 @@
 // The main path: Start, welcome sign, then the 3D shuttle.
 import { createRequire } from 'node:module';
-import { openPage, toShuttle, state, waitFor, assert, litFraction, layoutProblems, SIZES, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, waitFor, assert, settle, litFraction, layoutProblems, framingProblems, SIZES, PHONE, LAPTOP } from './lib/helpers.mjs';
 const sharp = createRequire(import.meta.url)('sharp');
 
 async function main(t, size) {
@@ -57,6 +57,62 @@ export default [
       await page.mouse.wheel(0, -400);
       await waitFor(page, (d) => window.App.three.camera.position.distanceTo(window.App.three.controls.target) < d - 0.5, d0);
       assert((await state(page)).card === null, 'a drag does not open a card');
+    },
+  },
+  {
+    name: 'two quick taps on Start still show the welcome sign',
+    quick: true,
+    run: async (t) => {
+      // A child taps Start twice. The second tap must not skip "Welcome Luca".
+      const page = await openPage(t, { size: PHONE, touch: true, test: { welcomeMin: 2500 } });
+      const b = await page.locator('#startBtn').boundingBox();
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await waitFor(page, () => window.App.state().screen !== 'start');
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await settle(page).catch(() => {});
+      const s = await state(page);
+      if (s.screen !== 'welcome') await t.shot('after-second-tap');
+      assert(s.screen === 'welcome', 'a second tap on Start skipped the welcome sign: screen is ' + s.screen);
+      await toShuttle(page);
+      const problems = await framingProblems(page);
+      if (problems.length) await t.shot('framing');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'zoomed right in or right out, Next shows the whole shuttle again',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      const dist = () => page.evaluate(() => {
+        const c = window.App.three.controls;
+        return { d: c.object.position.distanceTo(c.target), min: c.minDistance, max: c.maxDistance };
+      });
+      await page.mouse.move(20, 700);
+      let d = await dist();
+      for (let i = 0; i < 120 && (d = await dist()).d > d.min + 0.5; i++) { await page.mouse.wheel(0, -500); await settle(page); }
+      await page.mouse.move(100, 400); await page.mouse.down(); await page.mouse.move(300, 200, { steps: 10 }); await page.mouse.up();
+      d = await dist();
+      assert(d.d >= d.min - 0.01, 'zoomed in past the limit: ' + JSON.stringify(d));
+      await t.shot('zoomed-in');
+      await page.click('#tourBtn');
+      await settle(page);
+      let problems = await framingProblems(page, 'after Next from zoomed in: ');
+      await page.click('#backBtn');
+      // Scroll over empty sky at the edge: a name under the pointer swallows the wheel (see labels).
+      await page.mouse.move(20, 700);
+      // Keep scrolling out until the limit stops it.
+      for (let i = 0; i < 120 && (d = await dist()).d < d.max - 0.5; i++) { await page.mouse.wheel(0, 500); await settle(page); }
+      d = await dist();
+      assert(d.d > d.max - 0.5, 'could not reach the zoom-out limit: ' + JSON.stringify(d));
+      assert(d.d <= d.max + 0.01, 'zoomed out past the limit: ' + JSON.stringify(d));
+      const sharp = createRequire(import.meta.url)('sharp');
+      const lit = await litFraction(page, sharp);
+      assert(lit > 0.01, 'zoomed right out, the shuttle is still there to see (lit ' + lit.toFixed(3) + ')');
+      await page.click('#tourBtn');
+      await settle(page);
+      problems = problems.concat(await framingProblems(page, 'after Next from zoomed out: '));
+      assert(!problems.length, problems.join('; '));
     },
   },
 ];

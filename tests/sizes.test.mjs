@@ -1,7 +1,7 @@
 // Nothing overlaps at any of the six sizes: names, dots, the card, the
 // buttons, the header and the credit line. Checked with no card, with every
 // card in the tour, and with a card folded away.
-import { openPage, toShuttle, state, assert, settle, layoutProblems, SIZES } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, SIZES, PHONE } from './lib/helpers.mjs';
 
 function atSize(size) {
   return async (t) => {
@@ -33,8 +33,66 @@ function atSize(size) {
   };
 }
 
-export default SIZES.map((size) => ({
-  name: `nothing overlaps at ${size.join('x')}`,
-  quick: size[0] === 390,
-  run: atSize(size),
-}));
+// The shuttle stays in the space left over (not cut off, not under the card,
+// not shrunk to a speck) through the tour, folding, unfolding and Back.
+function framedAtSize(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const problems = [];
+    const note = async (what) => { await settle(page); problems.push(...await framingProblems(page, what + ': ')); };
+    await note('no card');
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    for (let i = 0; i < ids.length; i++) {
+      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await note(ids[i]);
+    }
+    await page.click('#foldBtn');
+    await note('folded');
+    await page.click('#foldBtn');
+    await note('unfolded');
+    if (problems.length) await t.shot('unfolded');
+    await page.click('#backBtn');
+    await note('after back');
+    assert(!problems.length, problems.slice(0, 6).join('\n') + (problems.length > 6 ? `\n...and ${problems.length - 6} more` : ''));
+  };
+}
+
+export default [
+  ...SIZES.map((size) => ({
+    name: `nothing overlaps at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: atSize(size),
+  })),
+  ...SIZES.map((size) => ({
+    name: `the shuttle stays framed through the tour and folding at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: framedAtSize(size),
+  })),
+  {
+    name: 'turning the phone with a card open keeps the shuttle framed and nothing overlapping',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      const problems = [];
+      const note = async (what) => {
+        const v = page.viewportSize();
+        await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && window.App.Layout.free, [v.width, v.height], { timeout: 10000 });
+        await settle(page);
+        problems.push(...await framingProblems(page, what + ': '));
+        for (const p of await layoutProblems(page)) problems.push(`${what}: ${p}`);
+      };
+      const turn = (w, h) => page.setViewportSize({ width: w, height: h });
+      await page.click('#tourBtn'); await page.click('#nextBtn');
+      await note('portrait, tank card');
+      await turn(844, 390); await note('sideways, tank card');
+      await turn(390, 844); await note('portrait again');
+      await page.click('#foldBtn');
+      await turn(844, 390); await note('sideways, folded');
+      await page.click('#foldBtn'); await note('sideways, unfolded');
+      if (problems.length) await t.shot('sideways-unfolded');
+      await page.click('#backBtn'); await note('sideways, after back');
+      assert(!problems.length, problems.slice(0, 6).join('\n') + (problems.length > 6 ? `\n...and ${problems.length - 6} more` : ''));
+    },
+  },
+];

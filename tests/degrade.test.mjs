@@ -1,5 +1,6 @@
 // The page still works when things are missing.
-import { openPage, toShuttle, state, waitFor, assert, settle, layoutProblems, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { createRequire } from 'node:module';
+import { openPage, toShuttle, state, waitFor, assert, settle, layoutProblems, framingProblems, PHONE, LAPTOP } from './lib/helpers.mjs';
 
 const NO_WEBGL = () => {
   const get = HTMLCanvasElement.prototype.getContext;
@@ -152,6 +153,41 @@ export default [
         page.evaluate(() => window.App.three.renderer.getContext().getExtension('WEBGL_lose_context').loseContext()),
       ]);
       await waitFor(page, () => window.App && window.App.state().screen === 'viewer' && window.App.state().model === 'nasa');
+    },
+  },
+  {
+    name: 'slow model: the shuttle is framed when it arrives',
+    quick: true,
+    run: async (t) => {
+      // The viewer opens while the model is still coming (slow connection).
+      // When it arrives it must fit the space left over, not be cut off.
+      const page = await openPage(t, { size: PHONE, rules: { 'models/shuttle.glb': 'slow:2500' }, test: { welcomeMax: 600 } });
+      await page.click('#startBtn');
+      await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode === 'loading');
+      await waitFor(page, () => window.App.state().model === 'nasa');
+      await settle(page);
+      const problems = (await framingProblems(page)).concat(await layoutProblems(page));
+      if (problems.length) await t.shot('arrived');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'while the shuttle is on its way the screen is not blank',
+    todo: 'loading shows only a black screen and one line of small yellow text; on slow 3G this lasted about 18 s after the welcome sign. What the child sees while waiting is not built yet',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, rules: { 'lib/three.min.js': 'slow:8000' }, test: { welcomeMax: 600 } });
+      await page.click('#startBtn');
+      await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode === 'loading');
+      await settle(page);
+      await t.shot('loading');
+      // Look only at the middle of the space left over for the shuttle, not the header or buttons.
+      const sharp = createRequire(import.meta.url)('sharp');
+      const f = await page.evaluate(() => window.App.Layout.free);
+      const clip = { x: f.x + f.w * 0.15, y: f.y + f.h * 0.2, width: f.w * 0.7, height: f.h * 0.6 };
+      const { data, info } = await sharp(await page.screenshot({ clip })).raw().toBuffer({ resolveWithObject: true });
+      let lit = 0, n = 0;
+      for (let i = 0; i < data.length; i += info.channels * 3) { n++; if (data[i] + data[i + 1] + data[i + 2] > 120) lit++; }
+      assert(lit / n > 0.02, 'the middle of the screen is blank while loading (lit ' + (lit / n).toFixed(3) + ')');
     },
   },
 ];
