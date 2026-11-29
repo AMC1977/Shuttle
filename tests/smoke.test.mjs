@@ -80,6 +80,27 @@ export default [
       assert(!problems.length, problems.join('; '));
     },
   },
+  ...SIZES.map((size) => ({
+    name: `two quick taps on the green Next keep the card open at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: async (t) => {
+      // A child taps the big green button twice. The red Back button must not
+      // appear under the finger, or the second tap closes the card at once.
+      const page = await openPage(t, { size, touch: true });
+      await toShuttle(page);
+      const b = await page.locator('#tourBtn').boundingBox();
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      await page.touchscreen.tap(x, y);
+      await waitFor(page, () => window.App.state().card === 'orbiter');
+      const back = await page.locator('#backBtn').boundingBox();
+      await page.waitForTimeout(250); // a quick second tap is the behaviour under test
+      await page.touchscreen.tap(x, y);
+      await settle(page);
+      const s = await state(page);
+      if (!s.card) await t.shot('card-closed');
+      assert(s.card, `the second tap closed the card (green Next was ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}x${Math.round(b.height)}; red Back is ${Math.round(back.x)},${Math.round(back.y)} ${Math.round(back.width)}x${Math.round(back.height)})`);
+    },
+  })),
   {
     name: 'zoomed right in or right out, Next shows the whole shuttle again',
     run: async (t) => {

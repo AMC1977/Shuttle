@@ -46,16 +46,22 @@ export default [
     quick: true,
     run: async (t) => {
       const page = await viewer(t);
+      await page.evaluate(() => { window.__keyT = []; addEventListener('keydown', (e) => window.__keyT.push(e.timeStamp), true); });
       await page.keyboard.press('Space');
       assert((await state(page)).card === 'orbiter', 'first press opens the orbiter');
-      // 0, 500, 1000 ms: each is under 800 ms after the one before, so only the first counts.
-      await pause(page, 500); await page.keyboard.press('Space');
-      await pause(page, 500); await page.keyboard.press('Space');
-      assert((await state(page)).card === 'orbiter', 'presses in the flurry ignored, card is ' + (await state(page)).card);
-      await pause(page, 900); await page.keyboard.press('Space');
+      // Two more presses well inside 800 ms of the one before. The page times
+      // presses with the key event's own timestamp, so the test checks those
+      // too: if the machine is so busy that the presses arrive 800 ms apart,
+      // the test says so rather than blaming the page.
+      await pause(page, 150); await page.keyboard.press('Space');
+      await pause(page, 150); await page.keyboard.press('Space');
+      const gaps = await page.evaluate(() => window.__keyT.map((t, i, a) => i ? t - a[i - 1] : 0).slice(1));
+      assert(gaps.length === 2 && gaps.every((g) => g < 800), 'the machine was too busy to press keys inside 800 ms (gaps ' + gaps.map(Math.round).join(', ') + ' ms); not a fault in the page');
+      assert((await state(page)).card === 'orbiter', 'presses in the flurry ignored, card is ' + (await state(page)).card + ' (gaps ' + gaps.map(Math.round).join(', ') + ' ms)');
+      await pause(page, 1000); await page.keyboard.press('Space');
       assert((await state(page)).card === 'tank', 'a press after a pause counts');
       // Holding the key down repeats it; still one press.
-      await pause(page, 900);
+      await pause(page, 1000);
       await page.keyboard.down('Space'); await pause(page, 1200); await page.keyboard.up('Space');
       assert((await state(page)).card === 'boosters', 'holding Space moves one step, card is ' + (await state(page)).card);
     },

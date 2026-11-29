@@ -266,4 +266,30 @@ export default [
       assert(await page.isVisible('#retryBtn'), 'try again button');
     },
   },
+  {
+    name: 'offline after the page opens shows the drawn shuttle, try again and the cards',
+    quick: true,
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE });
+      await page.context().setOffline(true);
+      await page.click('#startBtn');
+      await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode === 'flat', null, 60000);
+      await settle(page);
+      assert(/internet/.test(await page.textContent('#messageText')), 'message says to check the internet');
+      assert(await page.isVisible('#retryBtn'), 'try again button');
+      assert(await page.isVisible('#messageArt svg'), 'the drawn shuttle shows');
+      assert(await page.isHidden('#credit'), 'no model credit');
+      const problems = await layoutProblems(page);
+      await t.shot('offline');
+      assert(!problems.length, problems.join('; '));
+      await cardsStillWork(page);
+      // Back online, Try again brings the 3D shuttle.
+      await page.context().setOffline(false);
+      await page.click('#retryBtn');
+      await page.waitForFunction(() => window.App && window.App.state && window.App.state().screen !== undefined, null, { timeout: 15000 });
+      if ((await state(page)).screen === 'start') await page.click('#startBtn');
+      await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().model === 'nasa', null, 45000);
+    },
+  },
 ];
+

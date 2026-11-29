@@ -1,7 +1,7 @@
 // Nothing overlaps at any of the six sizes: names, dots, the card, the
 // buttons, the header and the credit line. Checked with no card, with every
 // card in the tour, and with a card folded away.
-import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, SIZES, PHONE } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE } from './lib/helpers.mjs';
 
 function atSize(size) {
   return async (t) => {
@@ -142,7 +142,99 @@ function handTurn(size, card) {
   };
 }
 
+
+// With motion on (as on a real phone), a card that makes the stack swing
+// over must still end on that part's own view, filling the space, with the
+// part's dot showing. The tour's camera turn must be worked out for the way
+// up the stack ends, not the way it started.
+async function viewAfterSwing(page, what) {
+  await atRest(page);
+  await settle(page);
+  const v = await viewCheck(page);
+  const { free, model } = await modelFrame(page);
+  const fill = Math.max(model.w / free.w, model.h / free.h);
+  const offY = (model.y + model.h / 2 - (free.y + free.h / 2)) / free.h;
+  const dot = await page.evaluate((c) => [...document.querySelectorAll('#labels .dot')].some((e) => !e.hidden && e.dataset.part === c), v.card);
+  const out = [];
+  if (v.angle > 8) out.push(`${what} (${v.card}): seen from ${v.angle.toFixed(0)} degrees away from its own view`);
+  if (fill < 0.8) out.push(`${what} (${v.card}): fills only ${(fill * 100).toFixed(0)}%`);
+  if (Math.abs(offY) > 0.06) out.push(`${what} (${v.card}): ${(offY * 100).toFixed(0)}% off centre`);
+  if (!dot) out.push(`${what} (${v.card}): its dot is not shown`);
+  out.push(...await framingProblems(page, `${what} (${v.card}): `));
+  return out;
+}
+
+const motionTests = [
+  {
+    name: 'at 320x568 with motion on, a card that swings the stack still shows that part\'s own view',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      const problems = [];
+      await page.click('#tourBtn');
+      problems.push(...await viewAfterSwing(page, 'first card'));
+      if (problems.length) await t.shot('first-card');
+      await page.click('#nextBtn'); await atRest(page);
+      await page.click('#nextBtn'); await atRest(page);
+      await page.click('#backBtn'); await atRest(page);
+      await page.click('#tourBtn'); // the tour carries on at the engines, with a swing
+      const again = await viewAfterSwing(page, 'card after Back');
+      if (again.length) await t.shot('card-after-back');
+      problems.push(...again);
+      assert(!problems.length, problems.join('\n'));
+    },
+  },
+  {
+    name: 'at 320x568 with motion on, Back and Next tapped during the swing leave the shuttle framed',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      await page.click('#tourBtn'); await atRest(page);
+      // A child taps again while the stack is still swinging.
+      await page.click('#backBtn');
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      await page.click('#tourBtn');
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      await page.click('#backBtn');
+      await atRest(page);
+      await settle(page);
+      const problems = (await framingProblems(page, 'after Back, Next, Back mid-swing: ')).concat(await layoutProblems(page));
+      if (problems.length) await t.shot('after');
+      assert(await page.evaluate(() => window.App.three.upright) === true, 'upright again with no card');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'a pinch that ends one finger at a time is not refitted while a finger is still down',
+    run: async (t) => {
+      // Children often lift one finger of a pinch first. The shuttle must not
+      // slide or change size by itself while the other finger is still on it.
+      const page = await openPage(t, { size: PHONE, motion: true, touch: true });
+      await toShuttle(page);
+      await atRest(page);
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      await touch('touchStart', [[195, 380], [195, 460]]);
+      for (let i = 1; i <= 10; i++) { await touch('touchMove', [[195, 380 - i * 10], [195, 460 + i * 10]]); await page.waitForTimeout(16); }
+      await atRest(page);
+      await touch('touchEnd', [[195, 280]]); // one finger up, the other still down
+      const before = await page.evaluate(() => ({ s: { ...window.App.three.shift }, d: window.App.three.camera.position.distanceTo(window.App.three.controls.target) }));
+      // Nothing should move: wait for a change, and expect none within 2 s.
+      const changed = await page.waitForFunction((b) => {
+        const th = window.App.three, d = th.camera.position.distanceTo(th.controls.target);
+        return Math.abs(th.shift.dx - b.s.dx) > 1 || Math.abs(th.shift.dy - b.s.dy) > 1 || Math.abs(d - b.d) > b.d * 0.01;
+      }, before, { timeout: 2000, polling: 'raf' }).then(() => true, () => false);
+      if (changed) await t.shot('refit-under-finger');
+      await touch('touchEnd', []);
+      assert(!changed, 'the shuttle was refitted while one finger was still on the screen');
+    },
+  },
+];
+
 export default [
+  ...motionTests,
   {
     name: 'at 320x568 the stack turns smoothly when the card opens and closes',
     run: async (t) => {

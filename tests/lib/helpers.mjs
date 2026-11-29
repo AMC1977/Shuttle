@@ -130,3 +130,28 @@ export async function framingProblems(page, what = '') {
   if (model.w < free.w * 0.35 && model.h < free.h * 0.35) out.push(`${what}shuttle too small: ${desc}`);
   return out;
 }
+
+// Waits until every animation has finished: no swing running, and the camera
+// and the stack have not moved for a few frames.
+export async function atRest(page, frames = 6, timeout = 15000) {
+  await page.waitForFunction((n) => {
+    const th = window.App.three, p = th.camera.position, r = th.model.rotation.z;
+    const w = window.__rest || (window.__rest = { p: p.clone(), r, k: 0 });
+    w.k = (!th.turning && p.distanceTo(w.p) < 0.005 && Math.abs(r - w.r) < 1e-4) ? w.k + 1 : 0;
+    w.p.copy(p); w.r = r;
+    if (w.k >= n) { window.__rest = null; return true; }
+    return false;
+  }, frames, { timeout, polling: 'raf' });
+}
+
+// The camera's direction in the shuttle's own frame, and the part's own view
+// direction, so a view can be checked whichever way up the stack is.
+export function viewCheck(page) {
+  return page.evaluate(() => {
+    const th = window.App.three, c = window.App.state().card;
+    const dir = th.camera.position.clone().sub(th.controls.target).normalize().applyQuaternion(th.model.quaternion.clone().invert());
+    const p = window.App.partById(c);
+    const want = p ? new THREE.Vector3(...p.view).normalize() : null;
+    return { card: c, dir: dir.toArray(), want: want && want.toArray(), angle: want ? dir.angleTo(want) * 180 / Math.PI : null };
+  });
+}
