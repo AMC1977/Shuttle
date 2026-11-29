@@ -144,6 +144,7 @@
   }
 
   function check(W, H) {
+    if (shown(el('message'))) placeMessage(freeRect(W, H));
     var rects = uiRects();
     for (var i = 0; i < rects.length; i++) {
       var r = rects[i];
@@ -164,12 +165,7 @@
     var minFree = needs3d ? 110 : 0;
     if (Math.min(free.w, free.h) < minFree) return 'no room for the model';
     var msg = el('message');
-    if (shown(msg)) {
-      placeMessage(free);
-      var m = box(msg);
-      if (overflows(msg) || m.h > free.h + 0.5) return 'message too big';
-      for (var q = 0; q < rects.length; q++) if (rects[q].id !== 'message' && overlap(box(msg), rects[q])) return 'overlap message/' + rects[q].id;
-    }
+    if (shown(msg) && (overflows(msg) || box(msg).h > free.h + 0.5)) return 'message too big';
     return '';
   }
 
@@ -229,6 +225,7 @@
   var Labels = App.Labels = { els: {}, side: {}, visible: [], names: [], occ: {}, lastOcc: 0 };
   var SIDES = ['r', 'l', 't', 'b', 'tr', 'tl', 'br', 'bl'];
   var GAP = 14;
+  var DOT_SPACE = 27; // a dot is 24 px across, the open one 30 px
 
   Labels.init = function (container) {
     Labels.container = container;
@@ -296,8 +293,10 @@
     v3 = v3 || new THREE.Vector3();
     three.camera.updateMatrixWorld();
 
+    // Most important first: the open part, or the one just closed, then the tour order.
     var order = App.TOUR.slice();
-    if (st.card) { order.splice(order.indexOf(st.card), 1); order.unshift(st.card); }
+    var first = st.card || st.lastCard;
+    if (first) { order.splice(order.indexOf(first), 1); order.unshift(first); }
 
     var visible = [];
     order.forEach(function (id) {
@@ -312,10 +311,17 @@
         if (v3.z > 1 || v3.z < -1) continue;
         var x = (v3.x + 1) / 2 * W, y = (1 - v3.y) / 2 * H;
         if (x < 12 || y < 12 || x > W - 12 || y > H - 12) continue;
-        var d = { x: x - 13, y: y - 13, w: 26, h: 26 };
+        var d = { x: x - 16, y: y - 16, w: 32, h: 32 }; // the selected dot is 30 px
         var under = false;
         for (var u = 0; u < ui.length; u++) if (overlap(d, ui[u])) { under = true; break; }
         if (under) continue;
+        // Dots take turns too: none sits on a more important one.
+        var crowded = false;
+        for (var c = 0; c < visible.length; c++) {
+          var o = visible[c];
+          if ((o.x - x) * (o.x - x) + (o.y - y) * (o.y - y) < DOT_SPACE * DOT_SPACE) { crowded = true; break; }
+        }
+        if (crowded) continue;
         found = { id: id, x: x, y: y };
       }
       if (found) {

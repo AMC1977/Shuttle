@@ -1,0 +1,110 @@
+// Keys: Space is green, Return is back, V or the Windows key reads the card.
+// Only the first press of a flurry counts (under 800 ms apart is ignored).
+// Ten seconds of mashing shows the red warning.
+import { openPage, toShuttle, state, waitFor, assert, settle, PHONE, LAPTOP } from './lib/helpers.mjs';
+
+const SPEECH_SPY = () => {
+  window.__spoken = [];
+  const s = window.speechSynthesis;
+  // The silent word spoken on Start (to unlock speech on iPhones) is not counted.
+  if (s) { s.speak = (u) => { if (u.text.trim()) window.__spoken.push({ text: u.text, lang: u.lang }); }; s.cancel = () => {}; }
+};
+const pause = (page, ms) => page.waitForTimeout(ms); // timing is the behaviour under test here
+
+async function viewer(t, size = LAPTOP) {
+  const page = await openPage(t, { size, init: SPEECH_SPY });
+  await toShuttle(page, { press: true });
+  await pause(page, 900);
+  return page;
+}
+
+export default [
+  {
+    name: 'Space goes Start, welcome, shuttle, then steps the tour',
+    quick: true,
+    run: async (t) => {
+      const page = await openPage(t, { size: LAPTOP, init: SPEECH_SPY, test: { welcomeMax: 60000, welcomeMin: 60000 } });
+      await page.keyboard.press('Space');
+      await waitFor(page, () => window.App.state().screen === 'welcome');
+      await pause(page, 900);
+      await page.keyboard.press('Space');
+      await waitFor(page, () => window.App.state().screen === 'viewer');
+      await waitFor(page, () => window.App.state().mode === '3d');
+      await pause(page, 900);
+      await page.keyboard.press('Space');
+      assert((await state(page)).card === 'orbiter', 'first part is the orbiter');
+      await pause(page, 900);
+      await page.keyboard.press('Space');
+      assert((await state(page)).card === 'tank', 'second part is the tank');
+      await pause(page, 900);
+      await page.keyboard.press('Enter');
+      assert((await state(page)).card === null, 'Return closes the card');
+    },
+  },
+  {
+    name: 'a flurry of presses counts once',
+    quick: true,
+    run: async (t) => {
+      const page = await viewer(t);
+      await page.keyboard.press('Space');
+      assert((await state(page)).card === 'orbiter', 'first press opens the orbiter');
+      // 0, 500, 1000 ms: each is under 800 ms after the one before, so only the first counts.
+      await pause(page, 500); await page.keyboard.press('Space');
+      await pause(page, 500); await page.keyboard.press('Space');
+      assert((await state(page)).card === 'orbiter', 'presses in the flurry ignored, card is ' + (await state(page)).card);
+      await pause(page, 900); await page.keyboard.press('Space');
+      assert((await state(page)).card === 'tank', 'a press after a pause counts');
+      // Holding the key down repeats it; still one press.
+      await pause(page, 900);
+      await page.keyboard.down('Space'); await pause(page, 1200); await page.keyboard.up('Space');
+      assert((await state(page)).card === 'boosters', 'holding Space moves one step, card is ' + (await state(page)).card);
+    },
+  },
+  {
+    name: 'V and the Windows key read the card',
+    quick: true,
+    run: async (t) => {
+      const page = await viewer(t);
+      await page.keyboard.press('v');
+      assert((await page.evaluate(() => window.__spoken.length)) === 0, 'nothing read with no card open');
+      await pause(page, 900); await page.keyboard.press('Space');
+      await pause(page, 900); await page.keyboard.press('v');
+      let spoken = await page.evaluate(() => window.__spoken);
+      assert(spoken.length === 1 && spoken[0].text.startsWith('The orbiter.'), 'V reads the card: ' + JSON.stringify(spoken));
+      assert(spoken[0].lang === 'en-GB', 'read in British English');
+      await pause(page, 900); await page.keyboard.press('Meta');
+      spoken = await page.evaluate(() => window.__spoken);
+      assert(spoken.length === 2, 'the Windows key reads the card');
+      await pause(page, 900); await page.click('#readBtn');
+      spoken = await page.evaluate(() => window.__spoken);
+      assert(spoken.length === 3, 'the blue button reads the card');
+      assert(await page.evaluate(() => getComputedStyle(document.getElementById('readBtn')).backgroundColor) === 'rgb(26, 98, 196)', 'read to me is blue');
+      assert(await page.evaluate(() => getComputedStyle(document.getElementById('nextBtn')).backgroundColor) === 'rgb(23, 138, 50)', 'next is green');
+      assert(await page.evaluate(() => getComputedStyle(document.getElementById('backBtn')).backgroundColor) === 'rgb(198, 40, 40)', 'back is red');
+    },
+  },
+  {
+    name: 'ten seconds of mashing shows the red warning',
+    timeout: 60000,
+    run: async (t) => {
+      const page = await viewer(t, PHONE);
+      const keys = ['a', 's', 'Space', 'd', 'f', 'Enter', 'j', 'k', 'v'];
+      const t0 = Date.now();
+      let seenEarly = false, i = 0;
+      while (Date.now() - t0 < 10800) {
+        await page.keyboard.press(keys[i++ % keys.length]);
+        if (Date.now() - t0 < 9000 && await page.isVisible('#mash')) seenEarly = true;
+        await pause(page, 150);
+      }
+      assert(!seenEarly, 'no warning before ten seconds');
+      assert(await page.isVisible('#mash'), 'red warning shown after ten seconds of mashing');
+      assert(await page.evaluate(() => getComputedStyle(document.getElementById('mash')).backgroundColor) === 'rgb(198, 40, 40)', 'the warning is red');
+      await t.shot('warning');
+      assert((await state(page)).card === null, 'mashing did nothing but the first key (a)');
+      await waitFor(page, () => document.getElementById('mash').hidden, null, 6000);
+      await pause(page, 900);
+      await page.keyboard.press('Space');
+      assert((await state(page)).card === 'orbiter', 'keys work again after mashing stops');
+    },
+  },
+];

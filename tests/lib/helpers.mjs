@@ -74,6 +74,7 @@ export function layoutProblems(page) {
       for (const u of ui) if (hit(d, u)) problems.push(d.id + ' under ' + u.id);
       for (const n of names) if (d.cx > n.x && d.cx < n.x + n.w && d.cy > n.y && d.cy < n.y + n.h) problems.push(n.id + ' hides ' + d.id);
     }
+    for (let i = 0; i < dots.length; i++) for (let j = i + 1; j < dots.length; j++) if (Math.hypot(dots[i].cx - dots[j].cx, dots[i].cy - dots[j].cy) < (dots[i].w + dots[j].w) / 2 - 0.5) problems.push(dots[i].id + ' overlaps ' + dots[j].id);
     for (const b of buttons) if (b.h < 44 - 0.5 || b.w < 44 - 0.5) problems.push(b.id + ' smaller than 44 px');
     for (const id of ['cardTitle', 'cardText', 'nextBtn', 'readBtn', 'backBtn', 'tourBtn']) {
       const e = document.getElementById(id);

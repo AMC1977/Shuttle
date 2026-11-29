@@ -155,7 +155,7 @@
     </div>
   </aside>
   <button id="tourBtn" class="btn green" type="button">Next</button>
-  <p id="credit">3D model: <a href="https://github.com/nasa/NASA-3D-Resources" target="_blank" rel="noopener">NASA</a></p>
+  <p id="credit" hidden>3D model: <a href="https://github.com/nasa/NASA-3D-Resources" target="_blank" rel="noopener">NASA</a></p>
 </div>
 
 <div id="mash" role="alert" hidden>Gently! One press at a time.</div>
@@ -336,6 +336,8 @@
     n.textContent = text;
     n.hidden = !text;
     $('message').hidden = state.mode !== 'flat' || !!state.card;
+    // Credit the NASA model only while it is the one on screen.
+    $('credit').hidden = state.model !== 'nasa';
     if (state.screen === 'viewer') App.relayout();
   }
 
@@ -662,8 +664,9 @@
     var to = new THREE.Vector3(view[0], view[1], view[2]).normalize().applyQuaternion(three.model.quaternion);
     var from = viewDir();
     var d0 = three.camera.position.distanceTo(three.controls.target);
-    var zoom = d0 / fitDistance(from);
-    var d1 = fitDistance(to) * Math.max(0.6, Math.min(1.4, zoom));
+    // Show the whole shuttle again, turned so the part faces us.
+    var d1 = fitDistance(to);
+    three.zoom = 1;
     if (reduceMotion || T.instant) {
       three.camera.position.copy(three.controls.target).addScaledVector(to, d1);
       three.controls.update();

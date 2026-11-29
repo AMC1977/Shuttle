@@ -1,0 +1,77 @@
+// Dots and names on the model. Every dot, and every name, opens the right card.
+import { openPage, toShuttle, state, assert, settle, PHONE, LAPTOP } from './lib/helpers.mjs';
+
+async function dotFor(page, id) {
+  await page.evaluate((id) => { window.App.openPart(id); window.App.closeCard(); }, id);
+  await settle(page);
+  return page.evaluate((id) => window.App.Labels.visible.find((v) => v.id === id) || null, id);
+}
+
+function everyDot(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    const missing = [];
+    for (const id of ids) {
+      const d = await dotFor(page, id);
+      if (!d) { missing.push(id); continue; }
+      // A tap a little off the dot ("near") still counts.
+      await page.mouse.click(d.x + 7, d.y + 5);
+      const card = (await state(page)).card;
+      if (card !== id) { await t.shot('wrong-' + id); throw new Error(`tap near the ${id} dot opened ${card}`); }
+      await page.evaluate(() => window.App.closeCard());
+    }
+    assert(!missing.length, 'no dot in the part\'s own view for: ' + missing.join(', '));
+  };
+}
+
+export default [
+  { name: 'every dot opens the right card at 1280x800', run: everyDot(LAPTOP) },
+  { name: 'every dot opens the right card at 390x844', quick: true, run: everyDot(PHONE) },
+  {
+    name: 'every name opens the right card',
+    quick: true,
+    run: async (t) => {
+      const page = await openPage(t, { size: LAPTOP });
+      await toShuttle(page);
+      const names = await page.$$eval('#labels .name:not([hidden])', (els) => els.map((e) => e.dataset.part));
+      assert(names.length >= 6, 'at least 6 names shown, got ' + names.length);
+      for (const id of names) {
+        await page.click(`#labels .name[data-part="${id}"]`);
+        assert((await state(page)).card === id, 'name ' + id + ' opened ' + (await state(page)).card);
+        await page.evaluate(() => { window.App.closeCard(); window.App.three.camera.position.set(0, 0, 0); });
+        await page.reload();
+        await toShuttle(page);
+      }
+    },
+  },
+  {
+    name: 'a tap far from any dot opens nothing',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      await page.mouse.click(30, 120);
+      assert((await state(page)).card === null, 'nothing opened');
+    },
+  },
+  {
+    name: 'names keep their side while zooming',
+    run: async (t) => {
+      const page = await openPage(t, { size: LAPTOP });
+      await toShuttle(page);
+      const before = await page.evaluate(() => Object.assign({}, window.App.Labels.side));
+      await page.mouse.move(640, 400);
+      await page.mouse.wheel(0, -120);
+      await page.waitForFunction(() => !window.App.three.controls.update(), null, { timeout: 10000 });
+      await settle(page);
+      const after = await page.evaluate(() => {
+        const out = {};
+        window.App.Labels.names.forEach((n) => { out[n.id] = window.App.Labels.side[n.id]; });
+        return out;
+      });
+      const moved = Object.keys(after).filter((id) => before[id] && before[id] !== after[id]);
+      assert(moved.length <= 1, 'names jumped side: ' + moved.join(', '));
+    },
+  },
+];
