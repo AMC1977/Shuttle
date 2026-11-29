@@ -265,6 +265,89 @@ export default [
       }
     },
   })),
+  ...[PHONE, [568, 320]].map((size) => ({
+    name: `a finger down on the welcome sign as it moves on to the shuttle still counts in the flurry at ${size.join('x')}`,
+    run: async (t) => {
+      // A child mashing Start holds each tap for a moment. If the welcome sign
+      // moves on to the shuttle while the finger is down, that tap lands on
+      // neither screen's handler. It is still a tap in the flurry: the next
+      // one, under 800 ms later at the same spot, must not open a card.
+      // The spot is over a dot, found first on a page of its own.
+      let spot;
+      {
+        const p0 = await openPage(t, { size, touch: true });
+        await toShuttle(p0);
+        spot = await p0.evaluate(() => { const v = window.App.Labels.visible[0]; return [v.x, v.y, v.id]; });
+        await p0.context().close();
+      }
+      for (let attempt = 0; ; attempt++) {
+        const page = await openPage(t, { size, touch: true, test: { welcomeMin: 60000, welcomeMax: 60000 }, init: () => {
+          window.__downs = [];
+          document.addEventListener('pointerdown', (e) => window.__downs.push(e.timeStamp), true);
+        } });
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+        await tap(page, '#startBtn');
+        await waitFor(page, () => window.App.state().screen === 'welcome' && window.App.has3d(), null, 45000);
+        await page.waitForTimeout(850); // clear of the Start tap
+        await touch('touchStart', [[spot[0], spot[1]]]);
+        // The sign moves on under the finger, as its timer does (synchronous).
+        assert(await page.evaluate(() => { window.App.green(); return window.App.state().screen; }) === 'viewer', 'the sign moved on to the shuttle');
+        await touch('touchEnd', []);
+        await page.waitForTimeout(100);
+        await page.touchscreen.tap(spot[0] + 2, spot[1]);
+        await settle(page);
+        const downs = await page.evaluate(() => window.__downs);
+        const gap = downs[downs.length - 1] - downs[downs.length - 2];
+        if (gap >= 750) {
+          assert(attempt < 3, `the test could not keep the two taps under 800 ms apart (gap ${Math.round(gap)} ms) in 4 tries`);
+          await page.context().close();
+          continue;
+        }
+        const s = await state(page);
+        if (s.card) await t.shot('card-opened');
+        assert(!s.card, `a tap ${Math.round(gap)} ms after the one held across the change to the shuttle opened the ${s.card} card`);
+        return;
+      }
+    },
+  })),
+  {
+    name: 'a long press on Next counts once, and a two-finger tap or a press dragged off Next swallows nothing',
+    run: async (t) => {
+      // Taps are timed from the finger landing (pointerdown), or the click if
+      // the press lasted over a second. None of these may count twice, and
+      // none may swallow the deliberate tap after it.
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const b = await page.locator('#nextBtn').boundingBox();
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      const card = async () => { await settle(page); return (await state(page)).card; };
+      await page.waitForTimeout(850);
+      await touch('touchStart', [[x, y]]); await page.waitForTimeout(1300); await touch('touchEnd', []);
+      assert(await card() === 'tank', 'a 1.3 s press on Next stepped once: ' + await card());
+      await page.waitForTimeout(300);
+      await page.touchscreen.tap(x, y);
+      assert(await card() === 'tank', 'a tap 300 ms after a long press on Next counted: ' + await card());
+      await page.waitForTimeout(850);
+      await touch('touchStart', [[x - 20, y], [x + 20, y]]); await page.waitForTimeout(80); await touch('touchEnd', []);
+      assert(await card() === 'tank', 'a two-finger tap on Next stepped the tour: ' + await card());
+      await page.waitForTimeout(300);
+      await page.touchscreen.tap(x, y);
+      assert(await card() === 'boosters', 'a two-finger tap swallowed the next tap on Next: ' + await card());
+      await page.waitForTimeout(850);
+      const f = await page.evaluate(() => window.App.Layout.free);
+      await touch('touchStart', [[x, y]]);
+      for (let i = 1; i <= 8; i++) { await touch('touchMove', [[x + (f.x + f.w / 2 - x) * i / 8, y + (f.y + f.h / 2 - y) * i / 8]]); await page.waitForTimeout(16); }
+      await touch('touchEnd', []);
+      assert(await card() === 'boosters', 'a press dragged off Next stepped the tour: ' + await card());
+      await page.waitForTimeout(200);
+      await page.touchscreen.tap(x, y);
+      assert(await card() === 'engines', 'a press dragged off Next swallowed the next tap on Next: ' + await card());
+    },
+  },
   {
     name: 'after a long flurry of taps on Next, the next tap still counts',
     run: async (t) => {

@@ -258,6 +258,66 @@ const motionTests = [
       assert(drift <= 6, `the camera moved ${drift.toFixed(0)} degrees from the child's view of the shuttle when the model landed`);
     },
   },
+  ...[[[390, 844], [844, 390]], [[844, 390], [390, 844]]].map(([from, to]) => ({
+    name: `turned by hand, then the phone turned from ${from.join('x')}: the real model landing half way through the swing keeps the child's view`,
+    run: async (t) => {
+      // During a swing with no part to go to, the camera's view of the stack
+      // strays by up to about 20 degrees before it settles back. The real
+      // model landing half way must keep the view the swing was heading for
+      // (the child's), not freeze the stray one. Retries until the model
+      // lands with the stack between a third and two thirds of the way round.
+      const modelDir = (p) => p.evaluate(() => {
+        const th = window.App.three;
+        return th.camera.position.clone().sub(th.controls.target).normalize().applyQuaternion(th.model.quaternion.clone().invert()).toArray();
+      });
+      let delay = 150; // how long into the swing to let the model in; tuned each try
+      for (let attempt = 0; ; attempt++) {
+        const page = await openPage(t, { size: from, motion: true });
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+        await page.click('#startBtn');
+        await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+        await atRest(page);
+        await tap(page, '#tourBtn');
+        await atRest(page);
+        const f = await page.evaluate(() => window.App.Layout.free);
+        const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+        await page.mouse.move(cx, cy); await page.mouse.down();
+        await page.mouse.move(cx - Math.min(150, f.w / 3), cy + 30, { steps: 10 }); await page.mouse.up();
+        await atRest(page, 10);
+        const mine = await modelDir(page);
+        await page.evaluate(() => {
+          window.__swap = null; let last = null;
+          (function w() {
+            const th = window.App.three;
+            if (window.App.state().model === 'nasa') { window.__swap = last; return; }
+            last = { turning: !!th.turning, at: th.model.rotation.z };
+            requestAnimationFrame(w);
+          })();
+        });
+        const a0 = await page.evaluate(() => window.App.three.model.rotation.z);
+        await page.setViewportSize({ width: to[0], height: to[1] });
+        await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+        await page.waitForTimeout(delay);
+        release();
+        await page.waitForFunction(() => window.__swap, null, { timeout: 30000, polling: 50 });
+        const sw = await page.evaluate(() => window.__swap);
+        const part = Math.abs(sw.at - a0) / (Math.PI / 2); // how far round the stack had swung
+        if (!sw.turning || part < 1 / 3 || part > 2 / 3) {
+          delay = Math.max(0, delay + (!sw.turning || part > 2 / 3 ? -60 : 60));
+          assert(attempt < 5, `the model never landed half way through the swing in 6 tries (last at ${Math.round(part * 100)}%)`);
+          await page.context().close();
+          continue;
+        }
+        await atRest(page);
+        const drift = await page.evaluate(([a, b]) => new THREE.Vector3(...a).angleTo(new THREE.Vector3(...b)) * 180 / Math.PI, [mine, await modelDir(page)]);
+        if (drift > 6) await t.shot('jumped');
+        assert(drift <= 6, `the model landed ${Math.round(part * 100)}% through the swing and the camera moved ${drift.toFixed(0)} degrees from the child's view of the shuttle`);
+        return;
+      }
+    },
+  })),
   { name: 'at 390x844 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn(PHONE) },
   { name: 'at 768x1024 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn([768, 1024]) },
   {
