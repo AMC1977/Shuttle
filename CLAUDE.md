@@ -28,7 +28,7 @@ The full brief is in `docs/space-shuttle-spec.md`. How the builder, tester and r
 These belong to the parent. Don't settle them yourself; ask.
 
 - Our shuttle: not decided yet.
-- Challenger and Columbia: not decided yet.
+- Challenger and Columbia: name them only in a "the five shuttles" list (Columbia, Challenger, Discovery, Atlantis, Endeavour, the five that went to space). Don't describe how they were lost. Enterprise never went to space, so describe it separately, not as a sixth.
 - Where the orbiters are now (recheck before shipping): Discovery at the Smithsonian Udvar-Hazy Center, Virginia. Atlantis at the Kennedy Space Center Visitor Complex, Florida. Endeavour at the California Science Center, Los Angeles. Enterprise, a test orbiter that never went to space, at the Intrepid Museum, New York.
 
 ## Approved material
