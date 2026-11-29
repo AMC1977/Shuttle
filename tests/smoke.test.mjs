@@ -22,7 +22,8 @@ async function main(t, size) {
   assert(lit > 0.03, 'the shuttle is drawn (lit ' + lit.toFixed(3) + ')');
   const dots = await page.locator('#labels .dot:visible').count();
   assert(dots >= 4, 'at least 4 dots visible, got ' + dots);
-  assert(await page.isVisible('#credit a'), 'model credit shown');
+  assert(await page.isVisible('#credit') && (await page.textContent('#credit')).trim() === '3D model: NASA', 'model credit shown');
+  assert(await page.locator('#credit a').count() === 0, 'the credit is not a link a child could follow');
   const problems = await layoutProblems(page);
   assert(!problems.length, problems.join('; '));
   await t.shot('shuttle');

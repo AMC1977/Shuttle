@@ -47,7 +47,9 @@ async function download(name, cacheDir, log) {
     if (st.size > 1000) return file;
   } catch {}
   log(`  downloading ${name}`);
-  const res = await fetch(BASE + SOURCES[name]);
+  // A hung download must not hang the build: give up after a minute, and the
+  // page falls back to the simple shuttle.
+  const res = await fetch(BASE + SOURCES[name], { signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.subarray(0, 4).toString() !== 'glTF') throw new Error(`${name}: not a GLB file`);

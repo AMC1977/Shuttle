@@ -19,6 +19,15 @@ node patch.mjs         # check every page edit still matches once
   `media/launch.mp4` and the page plays it after Start; without it the page
   goes straight to the welcome sign.
 
-3D model: NASA 3D Resources (https://github.com/nasa/NASA-3D-Resources),
-Space Shuttle (D), External tank, Solid Rocket Booster and Canadarm, put
-together and slimmed at build time.
+## Credits
+
+3D model: NASA 3D Resources, https://github.com/nasa/NASA-3D-Resources
+(pinned commit 11ebb4ee). Parts used: Space Shuttle (D), External tank,
+Solid Rocket Booster and Space Shuttle Remote Manipulator System (Canadarm),
+put together and slimmed at build time by `build-model.mjs`.
+
+NASA says these assets are "free and without copyright". Use follows the
+NASA media usage guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media):
+credit NASA and don't suggest NASA endorses the site. The page shows the
+credit "3D model: NASA" as plain text (no link, so a child can't leave the
+page by tapping it) while the NASA model is on screen.

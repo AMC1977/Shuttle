@@ -81,7 +81,6 @@
 
   #credit { position: fixed; z-index: 2; left: calc(12px + var(--sl)); bottom: calc(5px + var(--sb));
     margin: 0; font-size: 12px; line-height: 16px; color: #aab; white-space: nowrap; }
-  #credit a { color: #cde; }
 
   #tourBtn { position: fixed; z-index: 2; right: calc(10px + var(--sr)); bottom: calc(8px + var(--sb));
     min-width: 120px; }
@@ -109,7 +108,10 @@
 
   #message { position: fixed; z-index: 2; box-sizing: border-box; padding: 12px; text-align: center;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
-  #message p { margin: 0; font-size: 19px; line-height: 1.35; max-width: 30em; }
+  #message p { margin: 0; font-size: 19px; line-height: 1.35; max-width: 30em; flex: none; }
+  #message .btn { flex: none; }
+  #messageArt { flex: 1 1 auto; min-height: 0; max-height: 260px; width: 100%; display: flex; justify-content: center; }
+  #messageArt svg { height: 100%; max-height: 260px; }
 
   #labels .dot { position: absolute; left: 0; top: 0; width: 18px; height: 18px; margin: -12px 0 0 -12px;
     border-radius: 50%; background: #ffcc33; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(0,0,0,0.6); }
@@ -118,7 +120,8 @@
     line-height: 16px; padding: 7px 10px; border-radius: 15px; background: rgba(0,0,0,0.75); color: #fff;
     border: 1px solid rgba(255,255,255,0.45); white-space: nowrap; }
   #labels .name.on { background: #ff8a00; color: #000; border-color: #fff; }
-  #labels .name.dim, #labels .dot.dim { opacity: 0.55; }
+  #labels .name.dim { color: #cfd3da; }
+  #labels .dot.dim { opacity: 0.7; }
 
   #mash { position: fixed; z-index: 20; top: calc(50% - 40px); left: 50%; transform: translateX(-50%);
     background: #c62828; color: #fff; font-size: 24px; font-weight: 800; padding: 16px 24px;
@@ -161,7 +164,7 @@
       </g>
     </svg>
   </div>
-  <div id="message" hidden><p id="messageText"></p><button id="retryBtn" class="btn plain" type="button" hidden>Try again</button></div>
+  <div id="message" hidden><div id="messageArt"></div><p id="messageText"></p><button id="retryBtn" class="btn plain" type="button" hidden>Try again</button></div>
   <aside id="card" hidden aria-live="polite">
     <div class="card-head">
       <h2 id="cardTitle"></h2>
@@ -178,7 +181,7 @@
     </div>
   </aside>
   <button id="tourBtn" class="btn green" type="button">Next</button>
-  <p id="credit" hidden>3D model: <a href="https://github.com/nasa/NASA-3D-Resources" target="_blank" rel="noopener">NASA</a></p>
+  <p id="credit" hidden>3D model: NASA</p>
 </div>
 
 <div id="mash" role="alert" hidden>Gently! One press at a time.</div>
@@ -345,6 +348,9 @@
     state.mode = 'flat';
     state.reason = reason;
     $('messageText').textContent = MESSAGES[reason] || MESSAGES.nowebgl;
+    // Something friendly to look at beside the words: the drawn shuttle.
+    var art = $('messageArt');
+    if (!art.firstChild) art.appendChild($('loading').querySelector('svg').cloneNode(true));
     $('retryBtn').hidden = reason === 'nowebgl';
     var three = App.three;
     if (three && three.renderer) { three.renderer.domElement.style.display = 'none'; }
@@ -365,7 +371,7 @@
     $('loading').hidden = !(state.mode === 'loading' && !has3d());
     $('message').hidden = state.mode !== 'flat' || !!state.card;
     // Credit the NASA model only while it is the one on screen.
-    $('credit').hidden = state.model !== 'nasa';
+    $('credit').hidden = state.model !== 'nasa' || state.mode === 'flat';
     if (state.screen === 'viewer') App.relayout();
   }
 
@@ -423,13 +429,23 @@
     controls.rotateSpeed = 0.8;
     controls.zoomSpeed = 0.8;
     controls.addEventListener('change', requestRender);
-    controls.addEventListener('start', function () { anim = null; });
+    controls.addEventListener('start', function () {
+      anim = null;
+      if (turn) stepTurn(0, true);
+      three.dragging = true;
+    });
+    controls.addEventListener('end', function () { three.dragging = false; three.handMoved = true; });
 
+    // The stack turns (upright or lying down) about its own middle:
+    // model is the turning group at the origin; inner holds the shuttle,
+    // moved so its middle sits at the origin.
     var model = new THREE.Group();
+    var inner = new THREE.Group();
+    model.add(inner);
     scene.add(model);
 
     three.renderer = renderer; three.scene = scene; three.camera = camera;
-    three.controls = controls; three.model = model; three.aim = aim;
+    three.controls = controls; three.model = model; three.inner = inner; three.aim = aim;
     three.box = new THREE.Box3(new THREE.Vector3(-20, -14, -12), new THREE.Vector3(33, 11, 12));
     three.free = null;
     three.ready = true;
@@ -459,6 +475,7 @@
       var loader = new THREE.GLTFLoader();
       var draco = new THREE.DRACOLoader();
       draco.setDecoderPath('lib/draco/');
+      draco.setWorkerLimit(1); // one decoder is enough, and kinder to a phone's memory
       if (typeof WebAssembly !== 'object') draco.setDecoderConfig({ type: 'js' });
       loader.setDRACOLoader(draco);
       arm();
@@ -496,7 +513,7 @@
 
   function useModel(obj, kind) {
     var three = App.three;
-    three.model.children.slice().forEach(function (c) { three.model.remove(c); disposeObject(c); });
+    three.inner.children.slice().forEach(function (c) { three.inner.remove(c); disposeObject(c); });
     var meshes = [];
     obj.traverse(function (o) {
       if (!o.isMesh) return;
@@ -508,7 +525,9 @@
       });
     });
     var swap = three.meshes.length > 0; // the real shuttle replacing the simple one
-    three.model.add(obj);
+    var localCentre = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3());
+    three.inner.position.copy(localCentre).negate();
+    three.inner.add(obj);
     three.meshes = meshes;
     three.upright = null;
     orient(swap);
@@ -528,14 +547,20 @@
   /* When the space left over is tall, the stack stands up, nose to the sky,
      as it did on the launch pad. When it is wide, the stack lies down.
      The camera keeps its view of the model. */
-  function orient(keepView) {
+  function orient(keepView, up) {
     var three = App.three;
-    var f = freeRectNow();
-    var up = f.h > f.w * 1.1;
+    if (up === undefined) { var f = freeRectNow(); up = f.h > f.w * 1.1; }
     if (three.upright === up) return false;
+    var angle = up ? Math.PI / 2 : 0;
+    // Turning between upright and lying down while the child watches: animate it.
+    if (keepView && three.upright !== null && !reduceMotion && !T.instant && state.screen === 'viewer') {
+      three.upright = up;
+      startTurn(angle);
+      return 'turning';
+    }
     var old = three.model.quaternion.clone();
     var offset = three.camera.position.clone().sub(three.controls.target);
-    three.model.rotation.set(0, 0, up ? Math.PI / 2 : 0);
+    three.model.rotation.set(0, 0, angle);
     three.model.updateMatrixWorld(true);
     three.upright = up;
     three.box = new THREE.Box3().setFromObject(three.model);
@@ -549,6 +574,59 @@
     }
     if (App.Labels) App.Labels.reset();
     return true;
+  }
+
+  /* The animated turn: the stack swings about its middle, the camera keeps
+     its view of it, and the framing slides to the end framing. */
+  var turn = null;
+  var Z = null;
+  function startTurn(angle) {
+    var three = App.three, cam = three.camera;
+    Z = Z || new THREE.Vector3(0, 0, 1);
+    var a0 = three.model.rotation.z;
+    var off0 = cam.position.clone().sub(three.controls.target);
+    var zoom = currentZoom();
+    // Work out the end state, then put the start back.
+    var savedPts = three.fitPoints, savedBox = three.box;
+    three.model.rotation.set(0, 0, angle);
+    three.model.updateMatrixWorld(true);
+    var endPts = samplePoints(three.meshes, 2500);
+    var endBox = new THREE.Box3().setFromObject(three.model);
+    three.fitPoints = endPts; three.box = endBox;
+    var endDir = off0.clone().applyAxisAngle(Z, angle - a0).normalize();
+    var plan = planFrame(endDir, zoom);
+    three.model.rotation.set(0, 0, a0);
+    three.model.updateMatrixWorld(true);
+    three.fitPoints = savedPts; three.box = savedBox;
+    var sh = three.shift || { dx: 0, dy: 0 };
+    anim = null;
+    turn = { a0: a0, a1: angle, off0: off0, d0: off0.length(), dx0: sh.dx, dy0: sh.dy, plan: plan,
+             pts: endPts, box: endBox, t0: performance.now(), ms: 700 };
+    three.turning = true;
+    if (App.Labels) App.Labels.update(true);
+    requestRender();
+  }
+  function stepTurn(now, finish) {
+    var three = App.three, p = turn.plan;
+    var k = finish ? 1 : Math.min(1, (now - turn.t0) / turn.ms);
+    var e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    var a = turn.a0 + (turn.a1 - turn.a0) * e;
+    three.model.rotation.set(0, 0, a);
+    three.model.updateMatrixWorld(true);
+    if (k >= 1) {
+      three.fitPoints = turn.pts; three.box = turn.box;
+      turn = null;
+      three.turning = false;
+      useFrame(p);
+      if (App.Labels) App.Labels.reset();
+      return;
+    }
+    var dir = turn.off0.clone().applyAxisAngle(Z, a - turn.a0).normalize();
+    three.camera.position.copy(three.controls.target).addScaledVector(dir, turn.d0 + (p.d - turn.d0) * e);
+    three.shift = { dx: turn.dx0 + (p.dx - turn.dx0) * e, dy: turn.dy0 + (p.dy - turn.dy0) * e };
+    applyShift(three.shift.dx, three.shift.dy);
+    three.controls.update();
+    requestRender();
   }
 
   // A few thousand points on the model, for framing it snugly.
@@ -723,28 +801,44 @@
   function applyView(reset) {
     var three = App.three;
     if (!has3d()) return;
+    if (turn) stepTurn(0, true);
     anim = null;
     useFrame(planFrame(viewDir(), reset ? 1 : currentZoom()));
   }
 
   // Called by the layout search with the free rectangle (in CSS pixels).
-  App.setFreeRect = function (free) {
+  App.setFreeRect = function (free, up) {
     var three = App.three;
     if (!three || !three.ready) return;
     var old = three.free;
     three.free = free;
     if (!has3d()) return;
-    if (orient(true)) {
+    var turned = orient(true, up);
+    if (turned === 'turning') { three.lastW = window.innerWidth; three.lastH = window.innerHeight; return; }
+    if (turned) {
       three.lastW = window.innerWidth; three.lastH = window.innerHeight;
       applyView(true);
       return;
     }
+    if (turn) return; // the turn ends on the new framing
     if (!old || old.x !== free.x || old.y !== free.y || old.w !== free.w || old.h !== free.h ||
         three.lastW !== window.innerWidth || three.lastH !== window.innerHeight) {
       three.lastW = window.innerWidth; three.lastH = window.innerHeight;
       applyView(false);
     }
   };
+
+  function refit() {
+    if (!has3d()) return;
+    var three = App.three;
+    var plan = planFrame(viewDir(), currentZoom());
+    var s = three.shift || { dx: 0, dy: 0 };
+    var d0 = three.camera.position.distanceTo(three.controls.target);
+    if (Math.abs(plan.dx - s.dx) < 2 && Math.abs(plan.dy - s.dy) < 2 && Math.abs(plan.d - d0) < d0 * 0.01) { three.fitDist = plan.fit; return; }
+    if (reduceMotion || T.instant) { useFrame(plan); return; }
+    anim = { from: viewDir(), d0: d0, dx0: s.dx, dy0: s.dy, plan: plan, t0: performance.now(), ms: 600 };
+  }
+  App.refit = refit;
 
   /* Turn the camera to look at a part, showing the whole shuttle again. */
   var anim = null;
@@ -778,8 +872,15 @@
     requestAnimationFrame(loop);
     var three = App.three;
     if (state.screen !== 'viewer' || document.hidden || !has3d()) return;
-    if (anim) stepAnim(now);
+    if (turn) stepTurn(now);
+    else if (anim) stepAnim(now);
     var moved = three.controls.update();
+    // After the child turns or zooms by hand, refit gently once it comes to rest,
+    // so the nose doesn't sit off the top or under the card.
+    if (three.handMoved && !moved && !anim && !turn && !three.dragging) {
+      three.handMoved = false;
+      refit();
+    }
     if (dirty || moved) {
       dirty = false;
       three.renderer.render(three.scene, three.camera);
@@ -829,6 +930,14 @@
   }
   App.partById = partById;
 
+  function fillCard(p) {
+    $('cardTitle').textContent = p.title;
+    $('cardNick').textContent = p.nick || '';
+    $('cardNick').hidden = !p.nick;
+    $('cardText').textContent = p.text.join(' ');
+  }
+  App.fillCard = fillCard;
+
   function openPart(id) {
     var p = partById(id);
     if (!p) return;
@@ -836,10 +945,7 @@
     state.card = id;
     state.lastCard = id;
     state.folded = false;
-    $('cardTitle').textContent = p.title;
-    $('cardNick').textContent = p.nick || '';
-    $('cardNick').hidden = !p.nick;
-    $('cardText').textContent = p.text.join(' ');
+    fillCard(p);
     $('card').classList.remove('folded');
     $('foldBtn').innerHTML = '&#9662;';
     $('foldBtn').setAttribute('aria-label', 'Fold the card away');

@@ -105,6 +105,23 @@ function namesOwnTheirDots(size) {
 }
 
 export default [
+  {
+    name: 'names stay solid and readable when a card is open',
+    run: async (t) => {
+      const page = await openPage(t, { size: LAPTOP });
+      await toShuttle(page);
+      await page.click('#tourBtn');
+      await settle(page);
+      const looks = await page.$$eval('#labels .name:not([hidden])', (els) => els.map((e) => {
+        const cs = getComputedStyle(e);
+        const bg = cs.backgroundColor.match(/[\d.]+/g).map(Number);
+        return { id: e.dataset.part, opacity: +cs.opacity, bgAlpha: bg.length > 3 ? bg[3] : 1, bg: bg.slice(0, 3) };
+      }));
+      assert(looks.length >= 3, 'names shown: ' + looks.length);
+      const bad = looks.filter((l) => l.opacity < 1 || (l.bgAlpha < 0.7 && l.id !== 'orbiter'));
+      assert(!bad.length, 'see-through names: ' + JSON.stringify(bad));
+    },
+  },
   ...SIZES.map((size) => ({
     name: `every name clearly belongs to its own dot at ${size.join('x')}`,
     quick: size[0] === 390,

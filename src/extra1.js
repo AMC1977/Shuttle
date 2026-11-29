@@ -93,7 +93,7 @@
      search again when the size, card or view changes.
      ====================================================================== */
 
-  var Layout = App.Layout = { cache: {}, current: null, free: null, rects: [] };
+  var Layout = App.Layout = { cache: {}, upCache: {}, current: null, free: null, rects: [] };
   var ALL = ['lay-btn-s', 'lay-side', 'lay-text-s', 'lay-head-s', 'lay-head-hide', 'lay-fold'];
 
   function steps(W, H, cardOpen) {
@@ -126,7 +126,8 @@
     return ['header', 'card', 'tourBtn', 'credit', 'message'].map(el).filter(shown).map(box);
   }
 
-  function freeRect(W, H) {
+  // kind: 'above' the card, 'left' of it, or (by default) whichever is bigger.
+  function freeRect(W, H, kind) {
     var top = 0, bottom = H;
     var header = el('header');
     if (shown(header)) top = box(header).y + box(header).h + 4;
@@ -136,6 +137,8 @@
     var c = box(card);
     var a = { x: 0, y: top, w: W, h: Math.max(0, Math.min(bottom, c.y - 4) - top) };
     var b = { x: 0, y: top, w: Math.max(0, c.x - 4), h: Math.max(0, bottom - top) };
+    if (kind === 'above') return a;
+    if (kind === 'left') return b;
     return a.w * a.h >= b.w * b.h ? a : b;
   }
 
@@ -164,6 +167,8 @@
     var needs3d = App.st && App.st.mode !== 'flat';
     var minFree = needs3d ? 110 : 0;
     if (Math.min(free.w, free.h) < minFree) return 'no room for the model';
+    // On a sideways screen a thin strip is no place for the shuttle.
+    if (needs3d && W > H && free.h < H * 0.4) return 'too flat for the model';
     var msg = el('message');
     if (shown(msg) && (overflows(msg) || box(msg).h > free.h + 0.5)) return 'message too big';
     return '';
@@ -184,28 +189,76 @@
     viewer.style.setProperty('--head-b', hb + 'px');
   }
 
+  /* While a card is open, one layout must suit every card (the longest one
+     decides), so stepping through the tour doesn't change the card's shape
+     or turn the stack over from one card to the next. The way up is decided
+     once per size from the unfolded card with the least room, and kept for
+     folding too. */
+  function checkAllCards(W, H) {
+    var parts = App.PARTS, cur = App.partById(App.st.card), bad = '';
+    for (var i = 0; i < parts.length && !bad; i++) {
+      App.fillCard(parts[i]);
+      bad = check(W, H);
+      if (bad) bad = parts[i].id + ': ' + bad;
+    }
+    App.fillCard(cur);
+    return bad;
+  }
+
+  // For an open card: which side of it the shuttle goes, and which way up.
+  // Both are chosen once, from every card unfolded, so they stay put
+  // through the tour and when the card folds.
+  function cardPlan(W, H, viewer, cls) {
+    var card = el('card'), folded = card.classList.contains('folded');
+    var parts = App.PARTS, cur = App.partById(App.st.card);
+    var least = { above: null, left: null };
+    card.classList.remove('folded');
+    apply(viewer, cls.filter(function (c) { return c !== 'lay-fold'; }));
+    for (var i = 0; i < parts.length; i++) {
+      App.fillCard(parts[i]);
+      ['above', 'left'].forEach(function (k) {
+        var f = freeRect(W, H, k);
+        if (!least[k] || f.w * f.h < least[k].w * least[k].h) least[k] = f;
+      });
+    }
+    App.fillCard(cur);
+    card.classList.toggle('folded', folded);
+    apply(viewer, cls);
+    var kind = least.above.w * least.above.h >= least.left.w * least.left.h ? 'above' : 'left';
+    var f = least[kind];
+    return { kind: kind, up: f.h > f.w * 1.1 };
+  }
+
   Layout.update = function (force) {
     var viewer = el('viewer');
     if (!viewer || viewer.hidden) return;
     var W = window.innerWidth, H = window.innerHeight;
     var st = App.st || {};
-    var key = [W, H, st.card || '-', st.folded ? 1 : 0, st.mode, st.model, el('notice').textContent, el('readBtn').hidden ? 0 : 1].join('|');
-    var list = steps(W, H, !!st.card);
+    var open = !!st.card;
+    var key = [W, H, open ? 'card' : '-', st.folded ? 1 : 0, st.mode, st.model, el('notice').textContent, el('readBtn').hidden ? 0 : 1].join('|');
+    var list = steps(W, H, open);
     var pick = Layout.cache[key];
     if (pick == null || force) {
       pick = list.length - 1;
       Layout.why = [];
       for (var i = 0; i < list.length; i++) {
         apply(viewer, list[i].cls);
-        var bad = check(W, H);
+        var bad = open ? checkAllCards(W, H) : check(W, H);
         Layout.why.push(list[i].name + (bad ? ': ' + bad : ': ok'));
         if (!bad) { pick = i; break; }
       }
       Layout.cache[key] = pick;
     }
     apply(viewer, list[pick].cls);
+    var up, kind;
+    if (open) {
+      var upKey = [W, H, st.mode, st.model, el('notice').textContent, el('readBtn').hidden ? 0 : 1].join('|');
+      if (Layout.upCache[upKey] == null || force) Layout.upCache[upKey] = cardPlan(W, H, viewer, list[pick].cls);
+      up = Layout.upCache[upKey].up;
+      kind = Layout.upCache[upKey].kind;
+    }
     Layout.current = list[pick].name;
-    var free = freeRect(W, H);
+    var free = freeRect(W, H, kind);
     if (shown(el('message'))) placeMessage(free);
     var ld = el('loading');
     if (!ld.hidden) {
@@ -214,7 +267,7 @@
     }
     Layout.free = free;
     Layout.rects = uiRects();
-    if (App.setFreeRect) App.setFreeRect(free);
+    if (App.setFreeRect) App.setFreeRect(free, up);
     if (App.Labels) App.Labels.update(true);
   };
 
@@ -296,10 +349,28 @@
     }
   }
 
+  // How far a point is from a rectangle (0 inside it).
+  function rectDist(x, y, r) {
+    var dx = Math.max(r.x - x, 0, x - (r.x + r.w)), dy = Math.max(r.y - y, 0, y - (r.y + r.h));
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  // Other dots that would make a name at r unclear: it covers part of them, or
+  // it sits as near to them as to its own dot.
+  function crowding(r, own, visible, st) {
+    var mine = rectDist(own.x, own.y, r), out = [];
+    for (var i = 0; i < visible.length; i++) {
+      var o = visible[i];
+      if (o === own || o.gone) continue;
+      var d = rectDist(o.x, o.y, r), rad = st.card === o.id ? 15 : 12;
+      if (d < rad + 3 || d < mine + 4) out.push(o);
+    }
+    return out;
+  }
+
   Labels.update = function (force) {
     var three = App.three, st = App.st || {};
     if (!Labels.container) return;
-    if (!App.has3d() || st.screen !== 'viewer') { hideAll(); return; }
+    if (!App.has3d() || st.screen !== 'viewer' || three.turning) { hideAll(); return; }
     var W = window.innerWidth, H = window.innerHeight;
     var ui = Layout.rects || [];
     var now = performance.now();
@@ -319,7 +390,7 @@
       var found = null;
       for (var i = 0; i < p.at.length && !found; i++) {
         var key = id + i;
-        var pt = new THREE.Vector3(p.at[i][0], p.at[i][1], p.at[i][2]).applyMatrix4(three.model.matrixWorld);
+        var pt = new THREE.Vector3(p.at[i][0], p.at[i][1], p.at[i][2]).applyMatrix4(three.inner.matrixWorld);
         if (doOcc) Labels.occ[key] = occluded(three, pt);
         if (Labels.occ[key]) continue;
         v3.copy(pt).project(three.camera);
@@ -355,25 +426,31 @@
     var placed = [];
     visible.forEach(function (v) {
       var e = Labels.els[v.id];
+      if (v.gone) return;
       if (!e.w) { e.name.hidden = false; e.w = e.name.offsetWidth; e.h = e.name.offsetHeight; }
       var prev = Labels.side[v.id];
       var sides = prev ? [prev].concat(SIDES.filter(function (s) { return s !== prev; })) : SIDES;
-      // The open card's part always gets its name: it may sit further out.
-      var current = st.card === v.id;
+      // The open card's part (or the one just closed) always gets its name:
+      // it may sit further out, and crowding dots step aside for it.
+      var current = (st.card || st.lastCard) === v.id;
       if (current) sides = sides.concat(['r2', 'l2', 't2', 'b2', 'r3', 'l3', 't3', 'b3']);
-      var chosen = null, rect = null;
+      var chosen = null, rect = null, fallback = null;
       for (var i = 0; i < sides.length && !chosen; i++) {
         var r = nameRect(sides[i], v.x, v.y, e.w, e.h);
         if (r.x < 4 || r.y < 4 || r.x + r.w > W - 4 || r.y + r.h > H - 4) continue;
         var ok = true;
         for (var u = 0; u < ui.length && ok; u++) if (overlap(r, ui[u], 2)) ok = false;
         for (var k = 0; k < placed.length && ok; k++) if (overlap(r, placed[k], 3)) ok = false;
-        for (var m = 0; m < visible.length && ok; m++) {
-          var o = visible[m];
-          // Never on a dot's middle, so every dot stays at least partly in sight.
-          if (o.x > r.x - 6 && o.x < r.x + r.w + 6 && o.y > r.y - 6 && o.y < r.y + r.h + 6) ok = false;
-        }
-        if (ok) { chosen = sides[i]; rect = r; }
+        if (!ok) continue;
+        var crowd = crowding(r, v, visible, st);
+        if (!crowd.length) { chosen = sides[i]; rect = r; }
+        else if (current && (!fallback || crowd.length < fallback.crowd.length)) fallback = { side: sides[i], r: r, crowd: crowd };
+      }
+      // The open card's name must show: if every place is crowded, the
+      // dots crowding the best place step aside (they are hidden).
+      if (!chosen && fallback) {
+        chosen = fallback.side; rect = fallback.r;
+        fallback.crowd.forEach(function (o) { o.gone = true; Labels.els[o.id].dot.hidden = true; Labels.els[o.id].name.hidden = true; });
       }
       if (chosen) {
         Labels.side[v.id] = chosen;
@@ -383,7 +460,7 @@
         e.name.style.transform = 'translate(' + rect.x.toFixed(1) + 'px,' + rect.y.toFixed(1) + 'px)';
         e.name.classList.toggle('on', st.card === v.id);
         e.name.classList.toggle('dim', !!st.card && st.card !== v.id);
-      } else {
+      } else if (!v.gone) {
         e.name.hidden = true;
         // A dot with no name is just clutter: hide it, unless it is the open card's part.
         if (!current) { e.dot.hidden = true; v.gone = true; }

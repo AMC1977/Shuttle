@@ -13,11 +13,12 @@ export function assert(cond, msg) { if (!cond) throw new Error(msg); }
 // Opens the page in a fresh browser context with its own server.
 //   rules: files to break (see server.mjs); test: extra window.__TEST__ settings;
 //   film: override the page's film; init: script run before the page loads.
-export async function openPage(t, { size = PHONE, rules, test = {}, film, init, touch = false } = {}) {
-  const server = await startServer({ rules, film, test: { welcomeMin: 300, instant: true, preserve: true, ...test } });
+//   motion: true to let the page animate (tests normally ask for reduced motion).
+export async function openPage(t, { size = PHONE, rules, test = {}, film, init, touch = false, motion = false } = {}) {
+  const server = await startServer({ rules, film, test: { welcomeMin: 300, instant: !motion, preserve: true, ...test } });
   t.cleanup(() => server.close());
   const context = await t.browser.newContext({
-    viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: touch, reducedMotion: 'reduce',
+    viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: touch, reducedMotion: motion ? 'no-preference' : 'reduce',
   });
   t.cleanup(() => context.close());
   if (init) await context.addInitScript(init);

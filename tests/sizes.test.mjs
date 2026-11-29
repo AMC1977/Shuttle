@@ -143,6 +143,30 @@ function handTurn(size, card) {
 }
 
 export default [
+  {
+    name: 'at 320x568 the stack turns smoothly when the card opens and closes',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      assert(await page.evaluate(() => window.App.three.upright) === true, 'upright with no card');
+      await page.evaluate(() => { window.__turnSeen = false; (function watch() { if (window.App.three.turning) window.__turnSeen = true; requestAnimationFrame(watch); })(); });
+      await page.click('#tourBtn');
+      await page.waitForFunction(() => window.__turnSeen && !window.App.three.turning, null, { timeout: 10000 });
+      assert(await page.evaluate(() => window.App.three.upright) === false, 'lying down above the card');
+      await settle(page);
+      let problems = await framingProblems(page, 'card open: ');
+      await page.click('#foldBtn'); await settle(page);
+      assert(await page.evaluate(() => window.App.three.upright) === false, 'folding keeps the same way up');
+      await page.click('#foldBtn');
+      await page.evaluate(() => { window.__turnSeen = false; });
+      await page.click('#backBtn');
+      await page.waitForFunction(() => window.__turnSeen && !window.App.three.turning, null, { timeout: 10000 });
+      await settle(page);
+      problems = problems.concat(await framingProblems(page, 'after back: '));
+      assert(await page.evaluate(() => window.App.three.upright) === true, 'upright again');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
   ...SIZES.map((size) => ({
     name: `the stack keeps the same way up through the tour at ${size.join('x')}`,
     quick: size[0] === 390,

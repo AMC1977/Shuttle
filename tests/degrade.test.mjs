@@ -84,6 +84,11 @@ export default [
       const s = await state(page);
       assert(s.mode === 'flat' && s.reason === 'nolib', JSON.stringify(s));
       assert(await page.isVisible('#retryBtn'), 'try again button');
+      const art = await page.locator('#messageArt svg').boundingBox();
+      assert(art && art.height >= 80, 'the drawn shuttle shows beside the message: ' + JSON.stringify(art));
+      assert(await page.isHidden('#credit'), 'no model credit when no model is shown');
+      const problems = await layoutProblems(page);
+      assert(!problems.length, problems.join('; '));
       await cardsStillWork(page);
     },
   },
@@ -219,6 +224,46 @@ export default [
       await page.click('#backBtn');
       await waitFor(page, () => window.App.state().model === 'nasa');
       assert(await page.isHidden('#loading'), 'the drawn shuttle goes');
+    },
+  },
+  {
+    name: 'a third lost 3D picture within a minute shows the message instead of reloading',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      let navigations = 0;
+      page.on('framenavigated', (f) => { if (f === page.mainFrame()) navigations++; });
+      // Two reloads already happened in the last minute.
+      await page.evaluate(() => { sessionStorage.setItem('shuttle-reloads', '2'); sessionStorage.setItem('shuttle-reload-t', String(Date.now())); });
+      await page.evaluate(() => window.App.three.renderer.getContext().getExtension('WEBGL_lose_context').loseContext());
+      await waitFor(page, () => window.App.state().mode === 'flat');
+      await page.waitForTimeout(1500); // make sure no reload follows
+      assert(navigations === 0, 'the page reloaded ' + navigations + ' times');
+      const s = await state(page);
+      assert(s.reason === 'lost', JSON.stringify(s));
+      assert(/stopped working/.test(await page.textContent('#messageText')), 'message says the 3D picture stopped');
+      assert(await page.isVisible('#retryBtn'), 'try again button');
+      assert(await page.isHidden('#credit'), 'no model credit on the message');
+      assert(await page.isVisible('#messageArt svg'), 'the drawn shuttle shows');
+      await t.shot('lost');
+      await cardsStillWork(page);
+    },
+  },
+  {
+    name: 'a lost 3D picture with storage that fails shows the message without looping',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, init: () => {
+        Storage.prototype.setItem = function () { throw new Error('storage refused'); };
+      } });
+      await toShuttle(page);
+      let navigations = 0;
+      page.on('framenavigated', (f) => { if (f === page.mainFrame()) navigations++; });
+      await page.evaluate(() => window.App.three.renderer.getContext().getExtension('WEBGL_lose_context').loseContext());
+      await waitFor(page, () => window.App.state().mode === 'flat');
+      await page.waitForTimeout(1500);
+      assert(navigations === 0, 'the page reloaded ' + navigations + ' times');
+      assert((await state(page)).reason === 'lost', JSON.stringify(await state(page)));
+      assert(await page.isVisible('#retryBtn'), 'try again button');
     },
   },
 ];
