@@ -1,0 +1,434 @@
+// Nothing overlaps at any of the six sizes: names, dots, the card, the
+// buttons, the header and the credit line. Checked with no card, with every
+// card in the tour, and with a card folded away.
+import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE, tap } from './lib/helpers.mjs';
+
+function atSize(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const problems = [];
+    const note = async (what) => { for (const p of await layoutProblems(page)) problems.push(`${what}: ${p}`); };
+    await note('no card');
+    await t.shot('no-card');
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    for (let i = 0; i < ids.length; i++) {
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
+      await settle(page);
+      assert((await state(page)).card === ids[i], 'tour step ' + i + ' is ' + ids[i]);
+      await note(ids[i]);
+      if (ids[i] === 'oms') await t.shot('card-oms');
+    }
+    await tap(page, '#foldBtn');
+    await settle(page);
+    assert((await state(page)).folded, 'card folds');
+    await note('folded');
+    await t.shot('folded');
+    await tap(page, '#foldBtn');
+    await tap(page, '#backBtn');
+    await settle(page);
+    await note('after back');
+    const layouts = await page.evaluate(() => window.App.Layout.cache);
+    assert(!problems.length, problems.slice(0, 8).join('\n') + (problems.length > 8 ? `\n...and ${problems.length - 8} more` : '') + '\nlayouts: ' + JSON.stringify(layouts));
+  };
+}
+
+// The shuttle stays in the space left over (not cut off, not under the card,
+// not shrunk to a speck) through the tour, folding, unfolding and Back.
+function framedAtSize(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const problems = [];
+    const note = async (what) => { await settle(page); problems.push(...await framingProblems(page, what + ': ')); };
+    await note('no card');
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    for (let i = 0; i < ids.length; i++) {
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
+      await note(ids[i]);
+    }
+    await tap(page, '#foldBtn');
+    await note('folded');
+    await tap(page, '#foldBtn');
+    await note('unfolded');
+    if (problems.length) await t.shot('unfolded');
+    await tap(page, '#backBtn');
+    await note('after back');
+    assert(!problems.length, problems.slice(0, 6).join('\n') + (problems.length > 6 ? `\n...and ${problems.length - 6} more` : ''));
+  };
+}
+
+// Every part's view (end-on ones too) fills the space left over and sits in
+// its middle; the stack stands up when that space is tall and lies down when
+// it is wide.
+function filledAtSize(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const problems = [];
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    for (let i = 0; i < ids.length; i++) {
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
+      await settle(page);
+      const f = await modelFrame(page);
+      const { free, model } = f;
+      const fill = Math.max(model.w / free.w, model.h / free.h);
+      const offX = Math.abs(model.x + model.w / 2 - (free.x + free.w / 2)) / free.w;
+      const offY = Math.abs(model.y + model.h / 2 - (free.y + free.h / 2)) / free.h;
+      const r = (n) => Math.round(n);
+      const desc = `model ${r(model.x)},${r(model.y)} ${r(model.w)}x${r(model.h)} in free ${r(free.x)},${r(free.y)} ${r(free.w)}x${r(free.h)}`;
+      if (fill < 0.8) problems.push(`${ids[i]}: fills only ${(fill * 100).toFixed(0)}% (${desc})`);
+      if (offX > 0.06 || offY > 0.06) problems.push(`${ids[i]}: off centre (${desc})`);
+      const upright = await page.evaluate(() => window.App.three.upright);
+      if (free.w > free.h * 1.1 && upright) problems.push(`${ids[i]}: standing up in a wide space (${desc})`);
+      if (free.h > free.w * 1.1 && !upright) problems.push(`${ids[i]}: lying down in a tall space (${desc})`);
+      if (ids[i] === 'chute' || ids[i] === 'flightdeck') await t.shot(ids[i]);
+    }
+    assert(!problems.length, problems.join('\n'));
+  };
+}
+
+// Stepping through the tour, the stack keeps the same way up: it should not
+// turn on its side and back again from one card to the next.
+function steadyThroughTour(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    const seen = [];
+    for (let i = 0; i < ids.length; i++) {
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
+      await settle(page);
+      const s = await page.evaluate(() => ({ up: window.App.three.upright, layout: window.App.Layout.current }));
+      seen.push(`${ids[i]} ${s.up ? 'upright' : 'lying'} (${s.layout})`);
+      if (i && (seen[i].includes('upright') !== seen[i - 1].includes('upright'))) await t.shot(`turned-at-${ids[i]}`);
+    }
+    const turns = seen.filter((x, i) => i && x.includes('upright') !== seen[i - 1].includes('upright')).length;
+    assert(!turns, `the stack turned over ${turns} times during the tour: ` + seen.join(', '));
+  };
+}
+
+// Turning the shuttle by hand may move it a little, but it should not wander
+// far from the middle of the space left over, or mostly leave it.
+function handTurn(size, card) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    if (card) { await tap(page, '#tourBtn'); await tap(page, '#nextBtn'); }
+    const f0 = await modelFrame(page);
+    const cx = f0.free.x + f0.free.w / 2, cy = f0.free.y + f0.free.h / 2;
+    const problems = [];
+    for (const [dx, dy] of [[120, 0], [-200, 40], [150, 150]]) {
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      await page.mouse.move(cx + dx, cy + dy, { steps: 10 }); await page.mouse.up();
+      // Wait until the turn has coasted to a stop (the camera stays put for a few frames).
+      await page.waitForFunction(() => {
+        const p = window.App.three.camera.position, w = window.__still || (window.__still = { p: p.clone(), n: 0 });
+        w.n = p.distanceTo(w.p) < 0.02 ? w.n + 1 : 0; w.p.copy(p);
+        return w.n >= 4;
+      }, null, { timeout: 10000, polling: 'raf' });
+      await page.evaluate(() => { window.__still = null; });
+      await settle(page);
+      const { free, model } = await modelFrame(page);
+      const off = Math.hypot(model.x + model.w / 2 - cx, model.y + model.h / 2 - cy) / Math.min(free.w, free.h);
+      const ix = Math.max(0, Math.min(model.x + model.w, free.x + free.w) - Math.max(model.x, free.x));
+      const iy = Math.max(0, Math.min(model.y + model.h, free.y + free.h) - Math.max(model.y, free.y));
+      const inside = (ix * iy) / (model.w * model.h);
+      if (off > 0.3) problems.push(`after a drag of ${dx},${dy} the middle is ${(off * 100).toFixed(0)}% of the space away`);
+      if (inside < 0.5) problems.push(`after a drag of ${dx},${dy} only ${(inside * 100).toFixed(0)}% of the shuttle is in the space`);
+    }
+    if (problems.length) await t.shot('drifted');
+    assert(!problems.length, problems.join('\n'));
+  };
+}
+
+
+// With motion on (as on a real phone), a card that makes the stack swing
+// over must still end on that part's own view, filling the space, with the
+// part's dot showing. The tour's camera turn must be worked out for the way
+// up the stack ends, not the way it started.
+async function viewAfterSwing(page, what) {
+  await atRest(page);
+  await settle(page);
+  const v = await viewCheck(page);
+  const { free, model } = await modelFrame(page);
+  const fill = Math.max(model.w / free.w, model.h / free.h);
+  const offY = (model.y + model.h / 2 - (free.y + free.h / 2)) / free.h;
+  const dot = await page.evaluate((c) => [...document.querySelectorAll('#labels .dot')].some((e) => !e.hidden && e.dataset.part === c), v.card);
+  const out = [];
+  if (v.angle > 8) out.push(`${what} (${v.card}): seen from ${v.angle.toFixed(0)} degrees away from its own view`);
+  if (fill < 0.8) out.push(`${what} (${v.card}): fills only ${(fill * 100).toFixed(0)}%`);
+  if (Math.abs(offY) > 0.06) out.push(`${what} (${v.card}): ${(offY * 100).toFixed(0)}% off centre`);
+  if (!dot) out.push(`${what} (${v.card}): its dot is not shown`);
+  out.push(...await framingProblems(page, `${what} (${v.card}): `));
+  return out;
+}
+
+// Zoomed right in, the slide that centres the view stays sane: the model's
+// middle stays inside the space left over and some dots remain.
+function zoomedIn(size) {
+  return async (t) => {
+    const page = await openPage(t, { size, motion: true });
+    await toShuttle(page);
+    await atRest(page);
+    const f0 = await modelFrame(page);
+    await page.mouse.move(f0.free.x + f0.free.w / 2, f0.free.y + f0.free.h / 2);
+    const atLimit = () => page.evaluate(() => { const c = window.App.three.controls; return c.object.position.distanceTo(c.target) < c.minDistance + 0.5; });
+    for (let i = 0; i < 80 && !(await atLimit()); i++) { await page.mouse.wheel(0, -300); await settle(page); }
+    await atRest(page, 10);
+    await settle(page);
+    const r = await page.evaluate(() => {
+      const th = window.App.three, W = innerWidth, H = innerHeight, f = window.App.Layout.free;
+      const mid = th.controls.target.clone().project(th.camera);
+      const x = (mid.x + 1) / 2 * W, y = (1 - mid.y) / 2 * H;
+      return { x, y, f, dots: window.App.Labels.visible.length };
+    });
+    const problems = [];
+    if (r.x < r.f.x || r.x > r.f.x + r.f.w || r.y < r.f.y || r.y > r.f.y + r.f.h) problems.push(`the model's middle is at ${Math.round(r.x)},${Math.round(r.y)}, outside the space left over`);
+    if (r.dots < 2) problems.push(`only ${r.dots} dots on screen`);
+    if (problems.length) await t.shot('zoomed-in');
+    assert(!problems.length, problems.join('; '));
+  };
+}
+
+const motionTests = [
+  { name: 'at 390x844 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn(PHONE) },
+  { name: 'at 768x1024 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn([768, 1024]) },
+  {
+    name: 'turning the phone during a swing resizes the canvas straight away',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      await tap(page, '#tourBtn');
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      await page.setViewportSize({ width: 568, height: 320 });
+      await page.waitForFunction(() => innerWidth === 568, null, { timeout: 5000 });
+      const r = await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => {
+        const c = window.App.three.renderer.domElement;
+        res({ w: c.clientWidth, h: c.clientHeight, moving: window.App.three.turning });
+      })));
+      assert(r.w === 568 && r.h === 320, `canvas ${r.w}x${r.h} a frame after the turn (still moving: ${r.moving})`);
+      await atRest(page);
+      await settle(page);
+      const problems = (await framingProblems(page)).concat(await layoutProblems(page));
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'at 320x568 with motion on, the real shuttle arriving mid-swing still ends on that part\'s own view',
+    run: async (t) => {
+      // On a slow line the drawn 3D shuttle shows first. The child opens a
+      // card, the stack swings, and the NASA model lands during the swing.
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+      await page.click('#startBtn');
+      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+      await atRest(page);
+      assert((await state(page)).model === 'simple', 'the simple shuttle shows while the real one is held back');
+      await page.evaluate(() => window.App.openPart('engines')); // what a tap on its dot does
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      release();
+      await page.waitForFunction(() => window.App.state().model === 'nasa', null, { timeout: 30000, polling: 50 });
+      const problems = await viewAfterSwing(page, 'model arrived mid-swing');
+      if (problems.length) await t.shot('after-swap');
+      assert(!problems.length, problems.join('\n'));
+    },
+  },
+  {
+    name: 'at 1280x800 zoomed right in, letting go keeps the shuttle and its dots on screen',
+    run: async (t) => {
+      // A child zooms all the way in (wheel or trackpad pinch). The gentle
+      // refit after letting go must not slide the view off to a blank wall.
+      const page = await openPage(t, { size: [1280, 800], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      await page.mouse.move(380, 320);
+      const atLimit = () => page.evaluate(() => { const c = window.App.three.controls; return c.object.position.distanceTo(c.target) < c.minDistance + 0.5; });
+      for (let i = 0; i < 80 && !(await atLimit()); i++) { await page.mouse.wheel(0, -300); await settle(page); }
+      await atRest(page, 10);
+      await settle(page);
+      const s = await page.evaluate(() => ({ dx: window.App.three.shift.dx, dy: window.App.three.shift.dy, dots: window.App.Labels.visible.length }));
+      const problems = [];
+      if (Math.hypot(s.dx, s.dy) > 1280) problems.push(`the view slid ${Math.round(s.dx)},${Math.round(s.dy)} px off the middle`);
+      if (s.dots < 2) problems.push(`only ${s.dots} dots left on screen`);
+      if (problems.length) await t.shot('zoomed-in');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'with motion on, after a hand turn the shuttle glides back into the middle',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      const f0 = await modelFrame(page);
+      const cx = f0.free.x + f0.free.w / 2, cy = f0.free.y + f0.free.h / 2;
+      // Record the slide on every frame from the moment the finger lifts.
+      await page.evaluate(() => {
+        window.__slides = [];
+        (function rec() { const s = window.App.three.shift; window.__slides.push([s.dx, s.dy]); if (window.__slides.length < 400) requestAnimationFrame(rec); })();
+      });
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      await page.mouse.move(cx + 170, cy + 90, { steps: 12 }); await page.mouse.up();
+      await atRest(page, 10);
+      await settle(page);
+      const slides = await page.evaluate(() => window.__slides);
+      // Distinct in-between slides show it glided rather than jumped.
+      let steps = 0;
+      for (let i = 1; i < slides.length; i++) if (Math.hypot(slides[i][0] - slides[i - 1][0], slides[i][1] - slides[i - 1][1]) > 0.3) steps++;
+      const { free, model } = await modelFrame(page);
+      const off = Math.hypot(model.x + model.w / 2 - cx, model.y + model.h / 2 - cy) / Math.min(free.w, free.h);
+      const problems = await framingProblems(page, 'after the glide: ');
+      if (steps < 4) problems.push('the refit jumped instead of gliding (' + steps + ' moving frames)');
+      if (off > 0.06) problems.push('the middle is ' + (off * 100).toFixed(0) + '% of the space away after the glide');
+      if (problems.length) await t.shot('after-glide');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'at 320x568 with motion on, a card that swings the stack still shows that part\'s own view',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      const problems = [];
+      await tap(page, '#tourBtn');
+      problems.push(...await viewAfterSwing(page, 'first card'));
+      if (problems.length) await t.shot('first-card');
+      await tap(page, '#nextBtn'); await atRest(page);
+      await tap(page, '#nextBtn'); await atRest(page);
+      await tap(page, '#backBtn'); await atRest(page);
+      await tap(page, '#tourBtn'); // the tour carries on at the engines, with a swing
+      const again = await viewAfterSwing(page, 'card after Back');
+      if (again.length) await t.shot('card-after-back');
+      problems.push(...again);
+      assert(!problems.length, problems.join('\n'));
+    },
+  },
+  {
+    name: 'at 320x568 with motion on, Back and Next tapped during the swing leave the shuttle framed',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      await tap(page, '#tourBtn'); await atRest(page);
+      // A child taps again while the stack is still swinging.
+      await tap(page, '#backBtn');
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      await tap(page, '#tourBtn');
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      await tap(page, '#backBtn');
+      await atRest(page);
+      await settle(page);
+      const problems = (await framingProblems(page, 'after Back, Next, Back mid-swing: ')).concat(await layoutProblems(page));
+      if (problems.length) await t.shot('after');
+      assert(await page.evaluate(() => window.App.three.upright) === true, 'upright again with no card');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'a pinch that ends one finger at a time is not refitted while a finger is still down',
+    run: async (t) => {
+      // Children often lift one finger of a pinch first. The shuttle must not
+      // slide or change size by itself while the other finger is still on it.
+      const page = await openPage(t, { size: PHONE, motion: true, touch: true });
+      await toShuttle(page);
+      await atRest(page);
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      await touch('touchStart', [[195, 380], [195, 460]]);
+      for (let i = 1; i <= 10; i++) { await touch('touchMove', [[195, 380 - i * 10], [195, 460 + i * 10]]); await page.waitForTimeout(16); }
+      await atRest(page);
+      await touch('touchEnd', [[195, 280]]); // one finger up, the other still down
+      const before = await page.evaluate(() => ({ s: { ...window.App.three.shift }, d: window.App.three.camera.position.distanceTo(window.App.three.controls.target) }));
+      // Nothing should move: wait for a change, and expect none within 2 s.
+      const changed = await page.waitForFunction((b) => {
+        const th = window.App.three, d = th.camera.position.distanceTo(th.controls.target);
+        return Math.abs(th.shift.dx - b.s.dx) > 1 || Math.abs(th.shift.dy - b.s.dy) > 1 || Math.abs(d - b.d) > b.d * 0.01;
+      }, before, { timeout: 2000, polling: 'raf' }).then(() => true, () => false);
+      if (changed) await t.shot('refit-under-finger');
+      await touch('touchEnd', []);
+      assert(!changed, 'the shuttle was refitted while one finger was still on the screen');
+    },
+  },
+];
+
+export default [
+  ...motionTests,
+  {
+    name: 'at 320x568 the stack turns smoothly when the card opens and closes',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      assert(await page.evaluate(() => window.App.three.upright) === true, 'upright with no card');
+      await page.evaluate(() => { window.__turnSeen = false; (function watch() { if (window.App.three.turning) window.__turnSeen = true; requestAnimationFrame(watch); })(); });
+      await tap(page, '#tourBtn');
+      await page.waitForFunction(() => window.__turnSeen && !window.App.three.turning, null, { timeout: 10000 });
+      assert(await page.evaluate(() => window.App.three.upright) === false, 'lying down above the card');
+      await settle(page);
+      let problems = await framingProblems(page, 'card open: ');
+      await tap(page, '#foldBtn'); await settle(page);
+      assert(await page.evaluate(() => window.App.three.upright) === false, 'folding keeps the same way up');
+      await tap(page, '#foldBtn');
+      await page.evaluate(() => { window.__turnSeen = false; });
+      await tap(page, '#backBtn');
+      await page.waitForFunction(() => window.__turnSeen && !window.App.three.turning, null, { timeout: 10000 });
+      await settle(page);
+      problems = problems.concat(await framingProblems(page, 'after back: '));
+      assert(await page.evaluate(() => window.App.three.upright) === true, 'upright again');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  ...SIZES.map((size) => ({
+    name: `the stack keeps the same way up through the tour at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: steadyThroughTour(size),
+  })),
+  { name: 'turning by hand keeps the shuttle near the middle at 390x844', run: handTurn(PHONE, false) },
+  { name: 'turning by hand with a card open keeps the shuttle near the middle at 1280x800', run: handTurn([1280, 800], true) },
+  { name: 'turning by hand with a card open keeps the shuttle near the middle at 320x568', run: handTurn([320, 568], true) },
+  ...SIZES.map((size) => ({
+    name: `every part's view fills and centres the space left over at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: filledAtSize(size),
+  })),
+  ...SIZES.map((size) => ({
+    name: `nothing overlaps at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: atSize(size),
+  })),
+  ...SIZES.map((size) => ({
+    name: `the shuttle stays framed through the tour and folding at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: framedAtSize(size),
+  })),
+  {
+    name: 'turning the phone with a card open keeps the shuttle framed and nothing overlapping',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      const problems = [];
+      const note = async (what) => {
+        const v = page.viewportSize();
+        await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && window.App.Layout.free, [v.width, v.height], { timeout: 10000 });
+        await settle(page);
+        problems.push(...await framingProblems(page, what + ': '));
+        for (const p of await layoutProblems(page)) problems.push(`${what}: ${p}`);
+      };
+      const turn = (w, h) => page.setViewportSize({ width: w, height: h });
+      await tap(page, '#tourBtn'); await tap(page, '#nextBtn');
+      await note('portrait, tank card');
+      await turn(844, 390); await note('sideways, tank card');
+      await turn(390, 844); await note('portrait again');
+      await tap(page, '#foldBtn');
+      await turn(844, 390); await note('sideways, folded');
+      await tap(page, '#foldBtn'); await note('sideways, unfolded');
+      if (problems.length) await t.shot('sideways-unfolded');
+      await tap(page, '#backBtn'); await note('sideways, after back');
+      assert(!problems.length, problems.slice(0, 6).join('\n') + (problems.length > 6 ? `\n...and ${problems.length - 6} more` : ''));
+    },
+  },
+];

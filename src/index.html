@@ -1,0 +1,1228 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="description" content="Explore the Space Shuttle Discovery.">
+<title>Space Shuttle</title>
+<style>
+  :root {
+    --sl: env(safe-area-inset-left, 0px);
+    --sr: env(safe-area-inset-right, 0px);
+    --st: env(safe-area-inset-top, 0px);
+    --sb: env(safe-area-inset-bottom, 0px);
+    --btn-h: 56px;
+    --btn-font: 19px;
+    --card-font: 18px;
+    --title-font: 22px;
+    --head-font: 22px;
+    --head-b: 0px;
+  }
+  html, body {
+    margin: 0; height: 100%; background: #000; color: #fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden; overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
+  }
+  [hidden] { display: none !important; }
+  button { font: inherit; cursor: pointer; touch-action: manipulation; }
+
+  /* Buttons: next is green, read to me is blue, back is red. */
+  .btn {
+    min-height: var(--btn-h); font-size: var(--btn-font); font-weight: 700;
+    color: #fff; border: 0; border-radius: 14px; padding: 0 14px;
+    white-space: nowrap; overflow: hidden; text-overflow: clip;
+  }
+  .btn:focus { outline: none; }
+  .btn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .btn:active { transform: scale(0.97); }
+  .green { background: #178a32; }
+  .blue { background: #1a62c4; }
+  .red { background: #c62828; }
+  .plain { background: #333a4a; }
+
+  .screen { position: fixed; inset: 0; z-index: 10; background: #000;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #startBtn { font-size: 36px; min-width: 220px; min-height: 100px; border-radius: 50px; }
+
+  #film video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #skipBtn { position: absolute; right: calc(12px + var(--sr)); bottom: calc(12px + var(--sb)); }
+
+  #welcome h1 { font-size: clamp(40px, 11vw, 96px); margin: 0 16px; text-align: center;
+    animation: rise 1.2s ease-out both; }
+  @media (prefers-reduced-motion: reduce) { #welcome h1 { animation: none; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
+
+  #viewer { position: fixed; inset: 0; }
+  #stage { position: absolute; inset: 0; touch-action: none; }
+  #stage canvas { display: block; touch-action: none; }
+  #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+
+  #header { position: fixed; z-index: 2; top: calc(6px + var(--st)); left: calc(12px + var(--sl));
+    right: calc(12px + var(--sr)); pointer-events: none; }
+  #header h1 { font-size: var(--head-font); line-height: 1.25; margin: 0; white-space: nowrap;
+    overflow: hidden; text-shadow: 0 1px 3px #000; }
+  #notice { margin: 2px 0 0; font-size: 14px; line-height: 1.3; color: #ffd27a; }
+  #notice.big { display: inline-block; margin-top: 6px; font-size: 22px; font-weight: 800; line-height: 1.2;
+    color: #000; background: #ffcc33; padding: 8px 16px; border-radius: 22px; white-space: nowrap;
+    animation: glow 1.6s ease-in-out infinite alternate; }
+  .lay-head-s #notice.big { font-size: 17px; padding: 6px 12px; }
+  @keyframes glow { from { transform: scale(1); } to { transform: scale(1.05); } }
+  #loading { position: fixed; z-index: 1; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  #loading svg { height: 80%; max-width: 80%; }
+  #loading .bob { animation: bob 2s ease-in-out infinite alternate; transform-origin: 60px 100px; }
+  @keyframes bob { from { transform: translateY(4px); } to { transform: translateY(-6px); } }
+  @media (prefers-reduced-motion: reduce) { #notice.big, #loading .bob { animation: none; } }
+  .lay-head-s #header h1 { font-size: 17px; }
+  .lay-head-s #notice { font-size: 12px; }
+  .lay-head-hide.card-open #header { display: none; }
+
+  #credit { position: fixed; z-index: 2; left: calc(12px + var(--sl)); bottom: calc(5px + var(--sb));
+    margin: 0; font-size: 12px; line-height: 16px; color: #aab; white-space: nowrap; }
+
+  #tourBtn { position: fixed; z-index: 2; right: calc(10px + var(--sr)); bottom: calc(8px + var(--sb));
+    min-width: 120px; }
+
+  #card { position: fixed; z-index: 2; left: calc(8px + var(--sl)); right: calc(8px + var(--sr));
+    bottom: calc(26px + var(--sb)); max-width: 460px; margin-left: auto; box-sizing: border-box;
+    background: rgba(14, 18, 30, 0.94); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 16px; padding: 8px 12px 12px; display: flex; flex-direction: column; }
+  .card-head { display: flex; align-items: flex-start; gap: 8px; }
+  #cardTitle { flex: 1; font-size: var(--title-font); line-height: 1.2; margin: 6px 0 4px; }
+  #foldBtn { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 22px;
+    font-size: 22px; line-height: 44px; }
+  .card-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  #cardNick { margin: 0 0 4px; font-size: var(--card-font); line-height: 1.3; font-style: italic; color: #9fd3ff; }
+  #cardText { margin: 0 0 10px; font-size: var(--card-font); line-height: 1.35; }
+  .card-buttons { display: flex; gap: 8px; flex: none; }
+  .card-buttons .btn { flex: 1 1 auto; min-width: 0; padding: 0 8px; }
+  #card.folded .card-body, .lay-fold #card .card-body { display: none; }
+  #card.folded .card-buttons, .lay-fold #card .card-buttons { margin-top: 4px; }
+
+  .lay-btn-s { --btn-h: 46px; --btn-font: 16px; }
+  .lay-text-s { --card-font: 15px; --title-font: 18px; }
+  .lay-side #card { top: calc(var(--head-b) + 6px); bottom: calc(26px + var(--sb)); left: auto;
+    width: min(50vw, 340px); max-width: none; }
+
+  #message { position: fixed; z-index: 2; box-sizing: border-box; padding: 12px; text-align: center;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  #message p { margin: 0; font-size: 19px; line-height: 1.35; max-width: 30em; }
+  .msg-words { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  #messageArt { flex: 1 1 auto; min-height: 0; max-height: 300px; width: 100%; display: flex; justify-content: center; }
+  #messageArt svg { height: 100%; max-height: 300px; }
+  /* In a wide, short space the drawn shuttle stands beside the words, full height. */
+  #message.wide { flex-direction: row; }
+  #message.wide #messageArt { width: 38%; height: 100%; max-height: none; }
+  #message.wide #messageArt svg { max-height: none; }
+  #message.wide .msg-words { flex: 1 1 0; min-width: 0; }
+
+  #labels .dot { position: absolute; left: 0; top: 0; width: 18px; height: 18px; margin: -12px 0 0 -12px;
+    border-radius: 50%; background: #ffcc33; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(0,0,0,0.6); }
+  #labels .dot.on { width: 24px; height: 24px; margin: -15px 0 0 -15px; background: #ff8a00; }
+  #labels .name { position: absolute; left: 0; top: 0; pointer-events: none; font-size: 15px; font-weight: 700;
+    line-height: 16px; padding: 7px 10px; border-radius: 15px; background: rgba(0,0,0,0.75); color: #fff;
+    border: 1px solid rgba(255,255,255,0.45); white-space: nowrap; }
+  #labels .name.on { background: #ff8a00; color: #000; border-color: #fff; }
+  #labels .name.dim { color: #cfd3da; }
+  #labels .dot.dim { opacity: 0.7; }
+
+  #mash { position: fixed; z-index: 20; top: calc(50% - 40px); left: 50%; transform: translateX(-50%);
+    background: #c62828; color: #fff; font-size: 24px; font-weight: 800; padding: 16px 24px;
+    border-radius: 16px; border: 3px solid #fff; text-align: center; width: max-content; max-width: 80vw; }
+  noscript p { color: #fff; font-size: 20px; text-align: center; padding: 40px 16px; }
+</style>
+</head>
+<body>
+<noscript><p>The Space Shuttle needs JavaScript to be turned on.</p></noscript>
+
+<div id="start" class="screen">
+  <button id="startBtn" class="btn green" type="button">Start</button>
+</div>
+
+<div id="film" class="screen" hidden>
+  <video id="filmVideo" playsinline preload="none"></video>
+  <button id="skipBtn" class="btn green" type="button">Skip</button>
+</div>
+
+<div id="welcome" class="screen" hidden>
+  <h1>Welcome Luca</h1>
+</div>
+
+<div id="viewer" hidden>
+  <div id="stage"></div>
+  <div id="labels"></div>
+  <header id="header">
+    <h1>Space Shuttle Discovery</h1>
+    <p id="notice" hidden></p>
+  </header>
+  <div id="loading" hidden aria-hidden="true">
+    <svg viewBox="0 0 120 200" role="img">
+      <g class="bob">
+        <path d="M60 8 C72 22 74 40 74 52 L74 168 L46 168 L46 52 C46 40 48 22 60 8 Z" fill="#c0622a"/>
+        <path d="M34 40 C40 48 41 56 41 62 L41 176 L27 176 L27 62 C27 56 28 48 34 40 Z" fill="#f2ead8"/>
+        <path d="M86 40 C92 48 93 56 93 62 L93 176 L79 176 L79 62 C79 56 80 48 86 40 Z" fill="#f2ead8"/>
+        <path d="M60 60 C66 66 68 76 68 84 L68 150 L84 166 L84 174 L36 174 L36 166 L52 150 L52 84 C52 76 54 66 60 60 Z" fill="#ffffff"/>
+        <path d="M57 70 L63 70 L63 76 L57 76 Z" fill="#222"/>
+        <path d="M27 176 L41 176 L43 186 L25 186 Z M79 176 L93 176 L95 186 L77 186 Z" fill="#888"/>
+      </g>
+    </svg>
+  </div>
+  <div id="message" hidden><div id="messageArt" aria-hidden="true"></div><div class="msg-words"><p id="messageText"></p><button id="retryBtn" class="btn plain" type="button" hidden>Try again</button></div></div>
+  <aside id="card" hidden aria-live="polite">
+    <div class="card-head">
+      <h2 id="cardTitle"></h2>
+      <button id="foldBtn" class="btn plain" type="button" aria-label="Fold the card away">&#9662;</button>
+    </div>
+    <div class="card-body">
+      <p id="cardNick"></p>
+      <p id="cardText"></p>
+    </div>
+    <div class="card-buttons">
+      <button id="nextBtn" class="btn green" type="button">Next</button>
+      <button id="readBtn" class="btn blue" type="button">Read to me</button>
+      <button id="backBtn" class="btn red" type="button">Back</button>
+    </div>
+  </aside>
+  <button id="tourBtn" class="btn green" type="button">Next</button>
+  <p id="credit" hidden>3D model: NASA</p>
+</div>
+
+<div id="mash" role="alert" hidden>Gently! One press at a time.</div>
+
+<script>
+/* Space Shuttle explorer: the core page.
+   Screens: start, film (optional), welcome, viewer.
+   Extra scripts (parts, layout, labels) are added after this one by patch.mjs. */
+(function () {
+  'use strict';
+
+  var BUILD = 'dev';  // set by patch.mjs
+  var FILM = null;    // set by patch.mjs when media/launch.mp4 is in the build
+
+  var T = window.__TEST__ || {};
+  var CFG = {
+    welcomeMin: T.welcomeMin != null ? T.welcomeMin : 2500,
+    welcomeMax: T.welcomeMax || 12000,
+    filmStartTimeout: T.filmTimeout || 8000,
+    filmStallTimeout: T.filmTimeout || 8000,
+    scriptTimeout: T.scriptTimeout || 30000,
+    modelTimeout: T.modelTimeout || 25000,
+    flurryGap: 800,
+    mashTime: 10000
+  };
+
+  var App = window.App = window.App || {};
+  App.BUILD = BUILD;
+  App.CFG = CFG;
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { screen: 'start', card: null, lastCard: null, folded: false, mode: 'loading', model: 'none', reason: null };
+  App.st = state;
+  App.state = function () {
+    return {
+      screen: state.screen, card: state.card, folded: state.folded, mode: state.mode,
+      model: state.model, reason: state.reason, layout: App.Layout ? App.Layout.current : null
+    };
+  };
+
+  function store(k, v) {
+    try { if (v === undefined) return window.sessionStorage.getItem(k); if (v === null) window.sessionStorage.removeItem(k); else window.sessionStorage.setItem(k, v); return true; } catch (e) { return null; }
+  }
+
+  /* ---------- Screens ---------- */
+
+  function show(name) {
+    ['start', 'film', 'welcome', 'viewer'].forEach(function (s) { $(s).hidden = s !== name; });
+    state.screen = name;
+    if (name === 'viewer') App.relayout(true);
+  }
+
+  function start() {
+    if (state.screen !== 'start') return;
+    warmSpeech();
+    playFilm();
+  }
+
+  /* ---------- Film hook ----------
+     Skipped when the build has no film. Any failure (missing file, blocked
+     autoplay, no data, stalls) goes straight on to the welcome sign. */
+
+  var filmDone = true;
+  function playFilm() {
+    if (!FILM) { welcome(); return; }
+    var v = $('filmVideo');
+    var timer = null;
+    filmDone = false;
+    function arm(ms) { clearTimeout(timer); timer = setTimeout(finish, ms); }
+    function finish() {
+      if (filmDone) return;
+      filmDone = true;
+      clearTimeout(timer);
+      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
+      welcome();
+    }
+    App.skipFilm = finish;
+    v.addEventListener('ended', finish);
+    v.addEventListener('error', finish);
+    v.addEventListener('timeupdate', function () { if (!filmDone) arm(CFG.filmStallTimeout); });
+    show('film');
+    arm(CFG.filmStartTimeout);
+    try {
+      v.src = FILM + '?v=' + BUILD;
+      var p = v.play();
+      if (p && p.catch) p.catch(finish);
+    } catch (e) { finish(); }
+  }
+  App.skipFilm = function () {};
+
+  /* ---------- Welcome sign ---------- */
+
+  var welcomeT0 = 0;
+  function welcome() {
+    show('welcome');
+    welcomeT0 = Date.now();
+    var ready = false;
+    loadEngine().then(function () { ready = true; });
+    (function wait() {
+      if (state.screen !== 'welcome') return;
+      var t = Date.now() - welcomeT0;
+      // Go on when the real shuttle is ready, or a little later with the simple one.
+      if (t >= CFG.welcomeMin && (ready || (has3d() && t >= CFG.welcomeMin + 1500))) enterViewer();
+      else if (t >= CFG.welcomeMax) enterViewer();
+      else setTimeout(wait, 100);
+    })();
+  }
+
+  function enterViewer() {
+    if (state.screen === 'viewer') return;
+    show('viewer');
+    updateNotice();
+    requestRender();
+  }
+
+  /* ---------- Loading three.js and the model ---------- */
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      var timer = setTimeout(function () { reject(new Error('timeout ' + src)); }, CFG.scriptTimeout);
+      s.src = src + '?v=' + BUILD;
+      s.onload = function () { clearTimeout(timer); resolve(); };
+      s.onerror = function () { clearTimeout(timer); reject(new Error('failed ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function hasWebGL() {
+    try {
+      if (!window.WebGLRenderingContext) return false;
+      var c = document.createElement('canvas');
+      var gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+      if (!gl) return false;
+      var lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      return true;
+    } catch (e) { return false; }
+  }
+
+  var engineP = null;
+  function loadEngine() {
+    if (engineP) return engineP;
+    engineP = new Promise(function (resolve) {
+      if (!hasWebGL()) { flatMode('nowebgl'); resolve(); return; }
+      var libs = ['lib/three.min.js', 'lib/GLTFLoader.js', 'lib/DRACOLoader.js', 'lib/OrbitControls.js'];
+      libs.reduce(function (p, src) { return p.then(function () { return loadScript(src); }); }, Promise.resolve())
+        .then(function () {
+          try { initScene(); } catch (e) { flatMode('nowebgl'); resolve(); return; }
+          loadModel(resolve);
+        }, function () { flatMode('nolib'); resolve(); });
+    });
+    return engineP;
+  }
+
+  /* ---------- Simple messages when there is no 3D ---------- */
+
+  var MESSAGES = {
+    nowebgl: 'This browser can’t show the 3D shuttle. Press Next to look at its parts.',
+    nolib: 'The 3D shuttle didn’t load. Check the internet, then try again. Press Next to look at its parts.',
+    lost: 'The 3D picture stopped working. Press Try again.'
+  };
+
+  function flatMode(reason) {
+    state.mode = 'flat';
+    state.reason = reason;
+    $('messageText').textContent = MESSAGES[reason] || MESSAGES.nowebgl;
+    // Something friendly to look at beside the words: the drawn shuttle.
+    var art = $('messageArt');
+    if (!art.firstChild) art.appendChild($('loading').querySelector('svg').cloneNode(true));
+    $('retryBtn').hidden = reason === 'nowebgl';
+    var three = App.three;
+    if (three && three.renderer) { three.renderer.domElement.style.display = 'none'; }
+    updateNotice();
+    App.relayout(true);
+  }
+  $('retryBtn').addEventListener('click', function () { location.reload(); });
+
+  function updateNotice() {
+    var n = $('notice');
+    var text = '';
+    if (state.mode === 'loading') text = 'The shuttle is on its way!';
+    else if (state.mode === '3d' && state.model === 'simple') text = 'A simple shuttle. The detailed one didn’t load.';
+    n.textContent = text;
+    n.hidden = !text;
+    n.classList.toggle('big', state.mode === 'loading');
+    // Before three.js arrives there is nothing 3D to show: a drawn shuttle instead.
+    $('loading').hidden = !(state.mode === 'loading' && !has3d());
+    $('message').hidden = state.mode !== 'flat' || !!state.card;
+    // Credit the NASA model only while it is the one on screen.
+    $('credit').hidden = state.model !== 'nasa' || state.mode === 'flat';
+    if (state.screen === 'viewer') App.relayout();
+  }
+
+  /* ---------- The 3D scene ---------- */
+
+  // True once there is a shuttle to draw (the simple one counts).
+  function has3d() {
+    var three = App.three;
+    return !!(three && three.ready && three.meshes.length && state.mode !== 'flat');
+  }
+  App.has3d = has3d;
+
+  var dirty = true;
+  function requestRender() { dirty = true; }
+  App.requestRender = requestRender;
+
+  function initScene() {
+    var three = App.three = { ready: false, meshes: [] };
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var renderer = new THREE.WebGLRenderer({ antialias: dpr < 2, powerPreference: 'default', preserveDrawingBuffer: !!T.preserve });
+    renderer.setPixelRatio(dpr);
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.setClearColor(0x000000, 1);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    $('stage').appendChild(renderer.domElement);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+
+    var scene = new THREE.Scene();
+    var camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.5, 3000);
+    camera.position.set(60, 25, -40);
+    scene.add(camera);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x303848, 0.85));
+    var sun = new THREE.DirectionalLight(0xffffff, 0.9);
+    sun.position.set(30, 40, 20);
+    camera.add(sun);
+    var aim = new THREE.Object3D();
+    scene.add(aim);
+    sun.target = aim;
+
+    // A few stars. No textures: cheap on memory.
+    var n = 700, pos = new Float32Array(n * 3);
+    for (var i = 0; i < n; i++) {
+      var u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+      pos[i * 3] = 1200 * r * Math.cos(a); pos[i * 3 + 1] = 1200 * u; pos[i * 3 + 2] = 1200 * r * Math.sin(a);
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false })));
+
+    var controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enablePan = false;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.12;
+    controls.rotateSpeed = 0.8;
+    controls.zoomSpeed = 0.8;
+    controls.addEventListener('change', requestRender);
+    controls.addEventListener('start', function () {
+      anim = null;
+      if (turn) stepTurn(0, true);
+      three.dragging = true;
+    });
+    controls.addEventListener('end', function () { three.dragging = false; three.handMoved = true; });
+
+    // The stack turns (upright or lying down) about its own middle:
+    // model is the turning group at the origin; inner holds the shuttle,
+    // moved so its middle sits at the origin.
+    var model = new THREE.Group();
+    var inner = new THREE.Group();
+    model.add(inner);
+    scene.add(model);
+
+    three.renderer = renderer; three.scene = scene; three.camera = camera;
+    three.controls = controls; three.model = model; three.inner = inner; three.aim = aim;
+    three.box = new THREE.Box3(new THREE.Vector3(-20, -14, -12), new THREE.Vector3(33, 11, 12));
+    three.free = null;
+    three.ready = true;
+
+    setupTaps(renderer.domElement);
+    requestAnimationFrame(loop);
+  }
+
+  function loadModel(resolve) {
+    var three = App.three;
+    var settled = false;
+    var timer = null;
+    function settle() { if (!settled) { settled = true; resolve(); } }
+    function fail() {
+      clearTimeout(timer);
+      if (state.model !== 'nasa') {
+        if (state.model !== 'simple') useModel(buildSimpleShuttle(), 'simple');
+        state.mode = '3d';
+        updateNotice();
+      }
+      settle();
+    }
+    // Something to look at straight away: the simple shuttle, until the real one arrives.
+    try { useModel(buildSimpleShuttle(), 'simple'); } catch (e) {}
+    function arm() { clearTimeout(timer); timer = setTimeout(fail, CFG.modelTimeout); }
+    try {
+      var loader = new THREE.GLTFLoader();
+      var draco = new THREE.DRACOLoader();
+      draco.setDecoderPath('lib/draco/');
+      draco.setWorkerLimit(1); // one decoder is enough, and kinder to a phone's memory
+      if (typeof WebAssembly !== 'object') draco.setDecoderConfig({ type: 'js' });
+      loader.setDRACOLoader(draco);
+      arm();
+      loader.load('models/shuttle.glb?v=' + BUILD, function (gltf) {
+        clearTimeout(timer);
+        try { draco.dispose(); } catch (e) {}
+        try { useModel(gltf.scene, 'nasa'); } catch (e) { fail(); return; }
+        state.mode = '3d';
+        updateNotice();
+        settle();
+      }, function () { if (!settled) arm(); }, function () { try { draco.dispose(); } catch (e) {} fail(); });
+    } catch (e) { fail(); }
+    void three;
+  }
+
+  // Let go of a picture's ordinary-memory copy once it is on the graphics card.
+  function releaseImage(tex) {
+    var img = tex.image;
+    tex.onUpdate = null;
+    if (img && typeof img.close === 'function') { try { img.close(); } catch (e) {} }
+    tex.image = null;
+  }
+
+  function disposeObject(obj) {
+    obj.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(function (m) {
+          ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'].forEach(function (k) { if (m[k]) m[k].dispose(); });
+          m.dispose();
+        });
+      }
+    });
+  }
+
+  function useModel(obj, kind) {
+    var three = App.three;
+    three.inner.children.slice().forEach(function (c) { three.inner.remove(c); disposeObject(c); });
+    var meshes = [];
+    obj.traverse(function (o) {
+      if (!o.isMesh) return;
+      meshes.push(o);
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach(function (m) {
+        ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'].forEach(function (k) {
+          if (m[k]) m[k].onUpdate = releaseImage;
+        });
+      });
+    });
+    // A swing of the old model can't finish on the new one.
+    if (turn) { turn = null; three.turning = false; }
+    anim = null;
+    var swap = three.meshes.length > 0; // the real shuttle replacing the simple one
+    var localCentre = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3());
+    three.inner.position.copy(localCentre).negate();
+    three.inner.add(obj);
+    three.meshes = meshes;
+    three.upright = null;
+    orient(swap, three.decidedUp);
+    if (!swap) {
+      // Start looking from the front and the left, a little above.
+      var startDir = (three.upright ? new THREE.Vector3(0.3, 0.55, -1) : new THREE.Vector3(1, 0.42, -0.75))
+        .normalize().applyQuaternion(three.model.quaternion);
+      three.camera.position.copy(three.controls.target).addScaledVector(startDir, 60);
+      three.fitDist = 0;
+    }
+    state.model = kind;
+    updateNotice();
+    applyView(!swap);
+    if (App.Labels) App.Labels.reset();
+    // A card open (the swap landed mid-swing, or the page came back after a
+    // lost 3D picture): show that part from its own view, framed for this pose.
+    var open = state.card && partById(state.card);
+    if (open) turnTo(open.view);
+  }
+
+  /* When the space left over is tall, the stack stands up, nose to the sky,
+     as it did on the launch pad. When it is wide, the stack lies down.
+     The camera keeps its view of the model. */
+  function orient(keepView, up) {
+    var three = App.three;
+    if (up === undefined) { var f = freeRectNow(); up = f.h > f.w * 1.1; }
+    if (three.upright === up) return false;
+    var angle = up ? Math.PI / 2 : 0;
+    // Turning between upright and lying down while the child watches: animate it.
+    if (keepView && three.upright !== null && !reduceMotion && !T.instant && state.screen === 'viewer') {
+      three.upright = up;
+      startTurn(angle);
+      return 'turning';
+    }
+    var old = three.model.quaternion.clone();
+    var offset = three.camera.position.clone().sub(three.controls.target);
+    three.model.rotation.set(0, 0, angle);
+    three.model.updateMatrixWorld(true);
+    three.upright = up;
+    three.box = new THREE.Box3().setFromObject(three.model);
+    three.fitPoints = samplePoints(three.meshes, 2500);
+    var centre = three.box.getCenter(new THREE.Vector3());
+    three.controls.target.copy(centre);
+    three.aim.position.copy(centre);
+    if (keepView) {
+      offset.applyQuaternion(three.model.quaternion.clone().multiply(old.invert()));
+      three.camera.position.copy(centre).add(offset);
+    }
+    if (App.Labels) App.Labels.reset();
+    return true;
+  }
+
+  /* The animated turn: the stack swings about its middle, the camera keeps
+     its view of it, and the framing slides to the end framing. */
+  var turn = null;
+  var Z = null;
+  // A part's view direction, for the stack turned to angle.
+  function viewVector(view, angle) {
+    Z = Z || new THREE.Vector3(0, 0, 1);
+    return new THREE.Vector3(view[0], view[1], view[2]).normalize().applyAxisAngle(Z, angle);
+  }
+
+  function startTurn(angle) {
+    var three = App.three, cam = three.camera;
+    Z = Z || new THREE.Vector3(0, 0, 1);
+    var a0 = three.model.rotation.z;
+    var off0 = cam.position.clone().sub(three.controls.target);
+    // Carry on from whatever was moving: its zoom and the part it was turning to.
+    var view = null, zoom;
+    if (turn) { view = turn.view; zoom = turn.zoom; }
+    else if (anim) { view = anim.view || null; zoom = anim.plan.zoom; }
+    else zoom = currentZoom();
+    // The end pose's points, then put the start back.
+    var savedPts = three.fitPoints, savedBox = three.box;
+    three.model.rotation.set(0, 0, angle);
+    three.model.updateMatrixWorld(true);
+    var endPts = samplePoints(three.meshes, 2500);
+    var endBox = new THREE.Box3().setFromObject(three.model);
+    three.model.rotation.set(0, 0, a0);
+    three.model.updateMatrixWorld(true);
+    three.fitPoints = savedPts; three.box = savedBox;
+    var sh = three.shift || { dx: 0, dy: 0 };
+    anim = null;
+    turn = { a0: a0, a1: angle, off0: off0, d0: off0.length(), dx0: sh.dx, dy0: sh.dy,
+             pts: endPts, box: endBox, zoom: zoom, view: view, t0: performance.now(), ms: 700 };
+    replanTurn();
+    three.turning = true;
+    if (App.Labels) App.Labels.update(true);
+    requestRender();
+  }
+
+  // Work out where the swing ends: the part's own view if the tour asked for
+  // one, otherwise the same view of the model; framed for the end pose and
+  // the space left over as it is now.
+  function replanTurn() {
+    var three = App.three;
+    var dir = turn.view ? viewVector(turn.view, turn.a1)
+                        : turn.off0.clone().applyAxisAngle(Z, turn.a1 - turn.a0).normalize();
+    var savedPts = three.fitPoints, savedBox = three.box;
+    three.fitPoints = turn.pts; three.box = turn.box;
+    turn.plan = planFrame(dir, turn.view ? 1 : turn.zoom);
+    three.fitPoints = savedPts; three.box = savedBox;
+  }
+
+  function stepTurn(now, finish) {
+    var three = App.three, p = turn.plan;
+    var k = finish ? 1 : Math.min(1, (now - turn.t0) / turn.ms);
+    var e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    var a = turn.a0 + (turn.a1 - turn.a0) * e;
+    three.model.rotation.set(0, 0, a);
+    three.model.updateMatrixWorld(true);
+    if (k >= 1) {
+      three.fitPoints = turn.pts; three.box = turn.box;
+      turn = null;
+      three.turning = false;
+      useFrame(p);
+      if (App.Labels) App.Labels.reset();
+      return;
+    }
+    // From "the same view of the model" towards the planned end view.
+    var dir = turn.off0.clone().applyAxisAngle(Z, a - turn.a0).normalize().lerp(p.dir, e);
+    if (dir.lengthSq() < 1e-6) dir.copy(p.dir);
+    dir.normalize();
+    three.camera.position.copy(three.controls.target).addScaledVector(dir, turn.d0 + (p.d - turn.d0) * e);
+    three.shift = { dx: turn.dx0 + (p.dx - turn.dx0) * e, dy: turn.dy0 + (p.dy - turn.dy0) * e };
+    applyShift(three.shift.dx, three.shift.dy);
+    three.controls.update();
+    requestRender();
+  }
+
+  // A few thousand points on the model, for framing it snugly.
+  function samplePoints(meshes, max) {
+    var total = 0;
+    meshes.forEach(function (m) { total += m.geometry.attributes.position.count; });
+    var step = Math.max(1, Math.floor(total / max)), pts = [];
+    meshes.forEach(function (m) {
+      m.updateMatrixWorld(true);
+      var pos = m.geometry.attributes.position;
+      for (var i = 0; i < pos.count; i += step) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
+    });
+    return pts;
+  }
+
+  /* A plain shuttle from simple shapes, for when the NASA model can't load.
+     Same size and place as the real one, so the dots still line up. */
+  function buildSimpleShuttle() {
+    var g = new THREE.Group();
+    // Colours are given as on screen; the renderer works in linear light.
+    function mat(hex) { return new THREE.MeshLambertMaterial({ color: new THREE.Color(hex).convertSRGBToLinear() }); }
+    var white = mat(0xeeeeee), black = mat(0x222222), orange = mat(0xc0622a), cream = mat(0xf2ead8), grey = mat(0x888888);
+    function along(geo, mat, x, y, z) { var m = new THREE.Mesh(geo, mat); m.rotation.z = -Math.PI / 2; m.position.set(x, y, z); g.add(m); return m; }
+    // Orbiter body and nose
+    along(new THREE.CylinderGeometry(2.6, 2.6, 30, 20), white, -1.5, 0.4, 0);
+    along(new THREE.CylinderGeometry(0.4, 2.6, 6, 20), white, 16.5, 0.4, 0);
+    // Wings (flat, with a black underside)
+    var w = new THREE.Shape();
+    w.moveTo(-17, -11.9); w.lineTo(-12, -11.9); w.lineTo(4, -2.4); w.lineTo(9, -2.4); w.lineTo(9, 2.4); w.lineTo(4, 2.4); w.lineTo(-12, 11.9); w.lineTo(-17, 11.9); w.lineTo(-17, -11.9);
+    var wingGeo = new THREE.ExtrudeGeometry(w, { depth: 0.5, bevelEnabled: false });
+    var wing = new THREE.Mesh(wingGeo, [white, white]);
+    wing.rotation.x = Math.PI / 2; wing.position.set(0, -1.6, 0); g.add(wing);
+    var belly = new THREE.Mesh(new THREE.ShapeGeometry(w), black);
+    belly.rotation.x = Math.PI / 2; belly.position.set(0, -2.15, 0); g.add(belly);
+    // Tail
+    var t = new THREE.Shape();
+    t.moveTo(-17.5, 2.5); t.lineTo(-15.5, 10.5); t.lineTo(-13.5, 10.5); t.lineTo(-8, 2.5); t.lineTo(-17.5, 2.5);
+    var tail = new THREE.Mesh(new THREE.ExtrudeGeometry(t, { depth: 0.4, bevelEnabled: false }), white);
+    tail.position.z = -0.2; g.add(tail);
+    // OMS pods and main engines
+    along(new THREE.CylinderGeometry(0.9, 0.9, 5, 12), white, -14.5, 2.6, -1.9);
+    along(new THREE.CylinderGeometry(0.9, 0.9, 5, 12), white, -14.5, 2.6, 1.9);
+    along(new THREE.CylinderGeometry(0.5, 1.2, 3, 14), grey, -18.2, 1.6, 0);
+    along(new THREE.CylinderGeometry(0.5, 1.2, 3, 14), grey, -18.2, -0.8, -1.4);
+    along(new THREE.CylinderGeometry(0.5, 1.2, 3, 14), grey, -18.2, -0.8, 1.4);
+    // Canadarm on the left sill
+    var arm = new THREE.Mesh(new THREE.BoxGeometry(15, 0.4, 0.4), grey);
+    arm.position.set(1.5, 2.2, -2.3); g.add(arm);
+    // External tank
+    along(new THREE.CylinderGeometry(4.2, 4.2, 37, 24), orange, 3.3, -8.5, 0);
+    along(new THREE.CylinderGeometry(0.3, 4.2, 10.7, 24), orange, 27.2, -8.5, 0);
+    // Solid rocket boosters
+    [-6.8, 6.8].forEach(function (z) {
+      along(new THREE.CylinderGeometry(1.85, 1.85, 40, 16), cream, 0.5, -8.5, z);
+      along(new THREE.CylinderGeometry(0.2, 1.85, 5.2, 16), cream, 23.1, -8.5, z);
+      along(new THREE.CylinderGeometry(1.85, 2.4, 2.5, 16), grey, -20.3, -8.5, z);
+    });
+    return g;
+  }
+  App.buildSimpleShuttle = buildSimpleShuttle;
+
+  /* ---------- Framing the model in the space left over ----------
+     The camera orbits the middle of the model. Framing measures the model's
+     outline on screen from the current direction, picks the distance where
+     that outline fits the space left over, then slides the picture (without
+     changing its scale) so the outline sits in the middle of that space.
+     Zoom is kept as a ratio of that fitting distance, so folding the card,
+     turning the phone or a new model never shrinks or crops the shuttle. */
+
+  var FOV = 40;
+  var tmpV = null;
+  function screenRect() { return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }; }
+  function freeRectNow() { return (App.three && App.three.free) || screenRect(); }
+
+  function fitPoints() {
+    var three = App.three, box = three.box;
+    if (three.fitPoints && three.fitPoints.length) return three.fitPoints;
+    var c = [];
+    for (var i = 0; i < 8; i++) c.push(new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+    return c;
+  }
+
+  // Slide the picture by (dx, dy) CSS pixels, keeping the same scale as an unshifted view.
+  function applyShift(dx, dy) {
+    var three = App.three, cam = three.camera;
+    var W = window.innerWidth, H = window.innerHeight;
+    var fw = W + 2 * Math.abs(dx), fh = H + 2 * Math.abs(dy);
+    cam.fov = 2 * Math.atan(Math.tan(FOV * Math.PI / 360) * fh / H) * 180 / Math.PI;
+    cam.aspect = fw / fh;
+    cam.setViewOffset(fw, fh, Math.abs(dx) - dx, Math.abs(dy) - dy, W, H);
+    cam.updateProjectionMatrix();
+  }
+
+  // The model's outline on screen (no slide) with the camera at distance d along dir.
+  function measure(dir, d, pts) {
+    var three = App.three, cam = three.camera, target = three.controls.target;
+    var W = window.innerWidth, H = window.innerHeight;
+    cam.position.copy(target).addScaledVector(dir, d);
+    cam.lookAt(target);
+    cam.updateMatrixWorld();
+    tmpV = tmpV || new THREE.Vector3();
+    var b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+    for (var i = 0; i < pts.length; i++) {
+      tmpV.copy(pts[i]).project(cam);
+      if (tmpV.z > 1 || tmpV.z < -1) return null;
+      var x = (tmpV.x + 1) / 2 * W, y = (1 - tmpV.y) / 2 * H;
+      if (x < b.x0) b.x0 = x; if (x > b.x1) b.x1 = x;
+      if (y < b.y0) b.y0 = y; if (y > b.y1) b.y1 = y;
+    }
+    return b;
+  }
+
+  // Work out (without moving anything) how to frame the model from dir at a zoom.
+  function planFrame(dir, zoom) {
+    var three = App.three, cam = three.camera;
+    var W = window.innerWidth, H = window.innerHeight;
+    var free = freeRectNow();
+    var saved = cam.position.clone();
+    var shift = three.shift || { dx: 0, dy: 0 };
+    cam.fov = FOV; cam.aspect = W / H; cam.clearViewOffset(); cam.updateProjectionMatrix();
+    var pts = fitPoints();
+    var margin = Math.max(6, Math.min(free.w, free.h) * 0.05);
+    var size = three.box.getSize(new THREE.Vector3()).length();
+    var lo = size * 0.2, hi = size * 30;
+    for (var k = 0; k < 26; k++) {
+      var mid = (lo + hi) / 2, b = measure(dir, mid, pts);
+      if (b && b.x1 - b.x0 <= free.w - 2 * margin && b.y1 - b.y0 <= free.h - 2 * margin) hi = mid; else lo = mid;
+    }
+    var d = hi * zoom;
+    var plan = { dir: dir.clone(), fit: hi, zoom: zoom, d: d, dx: 0, dy: 0 };
+    // Where the outline's middle sits relative to the model's middle (the
+    // orbit pivot, which an unslid view puts at the screen's middle).
+    // Zoomed in, parts of the model are right by the camera and their
+    // projection blows up, so measure at the fitting distance and scale.
+    var m = zoom >= 1 ? measure(dir, d, pts) : null, k = 1;
+    if (!m) { m = measure(dir, hi, pts); k = 1 / zoom; }
+    if (m) {
+      var ox = ((m.x0 + m.x1) / 2 - W / 2) * k, oy = ((m.y0 + m.y1) / 2 - H / 2) * k;
+      var px = free.x + free.w / 2 - ox, py = free.y + free.h / 2 - oy;
+      // Keep the model's middle well inside the space left over, whatever happens.
+      px = Math.max(free.x + free.w * 0.1, Math.min(free.x + free.w * 0.9, px));
+      py = Math.max(free.y + free.h * 0.1, Math.min(free.y + free.h * 0.9, py));
+      plan.dx = px - W / 2;
+      plan.dy = py - H / 2;
+    }
+    cam.position.copy(saved);
+    cam.lookAt(three.controls.target);
+    applyShift(shift.dx, shift.dy);
+    return plan;
+  }
+
+  function useFrame(plan) {
+    var three = App.three;
+    three.renderer.setSize(window.innerWidth, window.innerHeight);
+    three.camera.position.copy(three.controls.target).addScaledVector(plan.dir, plan.d);
+    three.shift = { dx: plan.dx, dy: plan.dy };
+    applyShift(plan.dx, plan.dy);
+    three.fitDist = plan.fit;
+    three.zoom = plan.zoom;
+    three.controls.minDistance = plan.fit * 0.3;
+    three.controls.maxDistance = plan.fit * 2.2;
+    three.controls.update();
+    requestRender();
+    if (App.Labels) App.Labels.update(true);
+  }
+
+  function fitDistance(dir) { return planFrame(dir, 1).fit; }
+
+  function viewDir() {
+    var three = App.three;
+    return three.camera.position.clone().sub(three.controls.target).normalize();
+  }
+
+  // The child's zoom, as a ratio of the fitting distance at the last framing.
+  function currentZoom() {
+    var three = App.three;
+    if (!three.fitDist) return 1;
+    var z = three.camera.position.distanceTo(three.controls.target) / three.fitDist;
+    return Math.max(0.3, Math.min(2.2, z));
+  }
+
+  function applyView(reset) {
+    var three = App.three;
+    if (!has3d()) return;
+    // Something already moving keeps going, to an end framed for the new space.
+    if (turn) { replanTurn(); return; }
+    if (anim && !reset) { anim.plan = planFrame(anim.plan.dir, anim.plan.zoom); return; }
+    anim = null;
+    useFrame(planFrame(viewDir(), reset ? 1 : currentZoom()));
+  }
+
+  // Called by the layout search with the free rectangle (in CSS pixels).
+  App.setFreeRect = function (free, up) {
+    var three = App.three;
+    if (!three || !three.ready) return;
+    var old = three.free;
+    three.free = free;
+    three.decidedUp = up;
+    // A turned phone: resize the canvas now, even if a motion is under way.
+    if (three.lastW !== window.innerWidth || three.lastH !== window.innerHeight) {
+      three.renderer.setSize(window.innerWidth, window.innerHeight);
+      if (turn || anim) { applyShift((three.shift || {}).dx || 0, (three.shift || {}).dy || 0); requestRender(); }
+    }
+    if (!has3d()) return;
+    var turned = orient(true, up);
+    if (turned === 'turning') { three.lastW = window.innerWidth; three.lastH = window.innerHeight; return; }
+    if (turned) {
+      three.lastW = window.innerWidth; three.lastH = window.innerHeight;
+      applyView(true);
+      return;
+    }
+    if (!old || old.x !== free.x || old.y !== free.y || old.w !== free.w || old.h !== free.h ||
+        three.lastW !== window.innerWidth || three.lastH !== window.innerHeight) {
+      three.lastW = window.innerWidth; three.lastH = window.innerHeight;
+      applyView(false);
+    }
+  };
+
+  function refit() {
+    if (!has3d()) return;
+    var three = App.three;
+    var plan = planFrame(viewDir(), currentZoom());
+    var s = three.shift || { dx: 0, dy: 0 };
+    var d0 = three.camera.position.distanceTo(three.controls.target);
+    if (Math.abs(plan.dx - s.dx) < 2 && Math.abs(plan.dy - s.dy) < 2 && Math.abs(plan.d - d0) < d0 * 0.01) { three.fitDist = plan.fit; return; }
+    if (reduceMotion || T.instant) { useFrame(plan); return; }
+    anim = { from: viewDir(), d0: d0, dx0: s.dx, dy0: s.dy, plan: plan, t0: performance.now(), ms: 600 };
+  }
+  App.refit = refit;
+
+  /* Turn the camera to look at a part, showing the whole shuttle again. */
+  var anim = null;
+  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function turnTo(view) {
+    var three = App.three;
+    if (!has3d() || !view) return;
+    // The stack is swinging over: end the swing on this part's view instead.
+    if (turn) { turn.view = view; replanTurn(); return; }
+    var to = viewVector(view, three.model.rotation.z);
+    var plan = planFrame(to, 1);
+    if (reduceMotion || T.instant) { anim = null; useFrame(plan); return; }
+    var s = three.shift || { dx: 0, dy: 0 };
+    anim = { from: viewDir(), d0: three.camera.position.distanceTo(three.controls.target),
+             dx0: s.dx, dy0: s.dy, plan: plan, view: view, t0: performance.now(), ms: 800 };
+  }
+  function stepAnim(now) {
+    var three = App.three, p = anim.plan;
+    var k = Math.min(1, (now - anim.t0) / anim.ms);
+    var e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    if (k >= 1) { anim = null; useFrame(p); return; }
+    var dir = anim.from.clone().lerp(p.dir, e);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+    dir.normalize();
+    three.camera.position.copy(three.controls.target).addScaledVector(dir, anim.d0 + (p.d - anim.d0) * e);
+    three.shift = { dx: anim.dx0 + (p.dx - anim.dx0) * e, dy: anim.dy0 + (p.dy - anim.dy0) * e };
+    applyShift(three.shift.dx, three.shift.dy);
+    three.controls.update();
+    requestRender();
+  }
+
+  var loopV = null;
+  function loop(now) {
+    requestAnimationFrame(loop);
+    var three = App.three;
+    if (state.screen !== 'viewer' || document.hidden || !has3d()) return;
+    if (turn) stepTurn(now);
+    else if (anim) stepAnim(now);
+    var before = (loopV = loopV || new THREE.Vector3()).copy(three.camera.position);
+    var moved = three.controls.update();
+    // After the child turns or zooms by hand, refit gently once the turn has
+    // all but coasted to a stop (damping takes seconds to end completely),
+    // so the nose doesn't sit off the top or under the card. Never while a
+    // finger is still down.
+    if (three.handMoved && !anim && !turn && !three.dragging && !three.pointers.size) {
+      var step = before.distanceTo(three.camera.position);
+      var dist = three.camera.position.distanceTo(three.controls.target);
+      if (!moved || step < dist * 0.002) {
+        three.handMoved = false;
+        refit();
+      }
+    }
+    if (dirty || moved) {
+      dirty = false;
+      three.renderer.render(three.scene, three.camera);
+      if (App.Labels) App.Labels.update(false);
+    }
+  }
+
+  /* Taps on the shuttle: a tap on or near a dot opens the nearest part. */
+  function setupTaps(el) {
+    var down = null;
+    // Every finger (or button) down on the shuttle, until it lifts anywhere.
+    var pointers = App.three.pointers = new Set();
+    el.addEventListener('pointerdown', function (e) {
+      if (e.isPrimary) pointers.clear(); // a first finger down: nothing else can still be down
+      pointers.add(e.pointerId);
+      down = pointers.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
+    });
+    function lift(e) { pointers.delete(e.pointerId); }
+    window.addEventListener('pointerup', lift, true);
+    window.addEventListener('pointercancel', function (e) { lift(e); down = null; }, true);
+    window.addEventListener('blur', function () { pointers.clear(); down = null; });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) { pointers.clear(); down = null; } });
+    el.addEventListener('pointerup', function (e) {
+      if (!down) return;
+      var d = Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y);
+      var quick = Date.now() - down.t < 700;
+      down = null;
+      if (d < 12 && quick && App.Labels) {
+        // Dots and names follow the same flurry rule as the big buttons.
+        if (tapCounts('shuttle', e.clientX, e.clientY, e.timeStamp)) App.Labels.tapAt(e.clientX, e.clientY);
+      }
+    });
+  }
+
+  /* ---------- Context loss: reload the page ---------- */
+
+  function onContextLost(e) {
+    e.preventDefault();
+    var n = +(store('shuttle-reloads') || 0);
+    var t = +(store('shuttle-reload-t') || 0);
+    if (Date.now() - t > 60000) n = 0;
+    var ok = store('shuttle-reloads', String(n + 1));
+    store('shuttle-reload-t', String(Date.now()));
+    if (!ok || n >= 2) { flatMode('lost'); return; }
+    store('shuttle-resume', '1');
+    store('shuttle-resume-card', state.card || '');
+    location.reload();
+  }
+
+  /* ---------- Card ---------- */
+
+  function partById(id) {
+    var list = App.PARTS || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  App.partById = partById;
+
+  function fillCard(p) {
+    $('cardTitle').textContent = p.title;
+    $('cardNick').textContent = p.nick || '';
+    $('cardNick').hidden = !p.nick;
+    $('cardText').textContent = p.text.join(' ');
+  }
+  App.fillCard = fillCard;
+
+  function openPart(id) {
+    var p = partById(id);
+    if (!p) return;
+    stopSpeech();
+    state.card = id;
+    state.lastCard = id;
+    state.folded = false;
+    fillCard(p);
+    $('card').classList.remove('folded');
+    $('foldBtn').innerHTML = '&#9662;';
+    $('foldBtn').setAttribute('aria-label', 'Fold the card away');
+    $('card').hidden = false;
+    $('tourBtn').hidden = true;
+    $('viewer').classList.add('card-open');
+    updateNotice();
+    App.relayout();
+    turnTo(p.view);
+    if (App.Labels) App.Labels.update(true);
+  }
+  App.openPart = openPart;
+
+  function closeCard() {
+    if (!state.card) return;
+    stopSpeech();
+    state.card = null;
+    $('card').hidden = true;
+    $('tourBtn').hidden = false;
+    $('viewer').classList.remove('card-open');
+    updateNotice();
+    App.relayout();
+    if (App.Labels) App.Labels.update(true);
+  }
+  App.closeCard = closeCard;
+
+  function nextPart() {
+    var tour = App.TOUR || [];
+    if (!tour.length) return;
+    var from = state.card || state.lastCard;
+    var i = from ? tour.indexOf(from) : -1;
+    openPart(tour[(i + 1) % tour.length]);
+  }
+  App.nextPart = nextPart;
+
+  function toggleFold() {
+    if (!state.card) return;
+    state.folded = !state.folded;
+    $('card').classList.toggle('folded', state.folded);
+    $('foldBtn').innerHTML = state.folded ? '&#9652;' : '&#9662;';
+    $('foldBtn').setAttribute('aria-label', state.folded ? 'Open the card' : 'Fold the card away');
+    App.relayout();
+  }
+  App.toggleFold = toggleFold;
+
+  /* ---------- Read to me ---------- */
+
+  var synth = null;
+  try { if ('speechSynthesis' in window && window.SpeechSynthesisUtterance) synth = window.speechSynthesis; } catch (e) { synth = null; }
+  if (!synth) $('readBtn').hidden = true;
+
+  function pickVoice() {
+    try {
+      var vs = synth.getVoices() || [];
+      var norm = function (v) { return String(v.lang || '').replace('_', '-').toLowerCase(); };
+      return vs.filter(function (v) { return norm(v) === 'en-gb'; })[0] ||
+             vs.filter(function (v) { return norm(v).indexOf('en') === 0; })[0] || null;
+    } catch (e) { return null; }
+  }
+  function cardWords(p) { return p.title + '. ' + (p.nick ? p.nick + ' ' : '') + p.text.join(' '); }
+  function readCard() {
+    var p = partById(state.card);
+    if (!p) return;
+    App.lastSpoken = cardWords(p);
+    if (!synth) return;
+    try {
+      synth.cancel();
+      var u = new SpeechSynthesisUtterance(App.lastSpoken);
+      u.lang = 'en-GB';
+      var v = pickVoice();
+      if (v) u.voice = v;
+      u.rate = 0.9;
+      synth.speak(u);
+    } catch (e) {}
+  }
+  function stopSpeech() { try { if (synth) synth.cancel(); } catch (e) {} }
+  // iPhones only allow speech after a tap; a silent word on Start unlocks it.
+  function warmSpeech() {
+    if (!synth) return;
+    try { var u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); } catch (e) {}
+  }
+
+  /* ---------- What the three colours do on each screen ---------- */
+
+  App.green = function () {
+    if (state.screen === 'start') start();
+    else if (state.screen === 'film') App.skipFilm();
+    else if (state.screen === 'welcome') enterViewer();
+    else if (state.screen === 'viewer') nextPart();
+  };
+  App.back = function () { if (state.screen === 'viewer') closeCard(); };
+  App.read = function () { if (state.screen === 'viewer') readCard(); };
+
+  $('startBtn').addEventListener('click', start);
+  $('skipBtn').addEventListener('click', function () { App.skipFilm(); });
+  // A second tap on Start lands here; give the welcome sign a moment first.
+  $('welcome').addEventListener('click', function () { if (Date.now() - welcomeT0 >= 800) enterViewer(); });
+  /* Taps follow the flurry rule too (the parent's decision: taps count like keys).
+     Within 800 ms of a tap (event timestamps), a tap on the same big button is
+     ignored, and so is any tap within a finger's width (40 px) of the last one,
+     because the screen may have changed under the finger: the red Back where the
+     green Next was, or another dot sliding under it as the shuttle turns. */
+  var TAP_SPOT = 40;
+  var lastTap = null;
+  // True if the tap should count. id is the button, or 'shuttle' for dots and names.
+  function tapCounts(id, x, y, t) {
+    if (lastTap && t - lastTap.t < CFG.flurryGap) {
+      var near = Math.sqrt((x - lastTap.x) * (x - lastTap.x) + (y - lastTap.y) * (y - lastTap.y)) <= TAP_SPOT;
+      if (near || (id === lastTap.id && id !== 'shuttle')) {
+        lastTap.t = t; lastTap.x = x; lastTap.y = y; // a flurry keeps going while the finger keeps tapping
+        return false;
+      }
+    }
+    lastTap = { id: id, x: x, y: y, t: t };
+    return true;
+  }
+  function guarded(id, fn) {
+    return function (e) {
+      var x = e.clientX, y = e.clientY;
+      if (!x && !y) { var r = e.currentTarget.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2; }
+      if (tapCounts(id, x, y, e.timeStamp)) fn();
+    };
+  }
+  $('tourBtn').addEventListener('click', guarded('tourBtn', nextPart));
+  $('nextBtn').addEventListener('click', guarded('nextBtn', nextPart));
+  $('backBtn').addEventListener('click', guarded('backBtn', closeCard));
+  $('readBtn').addEventListener('click', guarded('readBtn', readCard));
+  $('foldBtn').addEventListener('click', guarded('foldBtn', toggleFold));
+
+  /* ---------- Keys ----------
+     Space is green, Return is back, V or the Windows key reads the card.
+     Only the first press of a flurry counts: a press less than 800 ms after
+     the one before is ignored (timed with the event's own timestamp).
+     Ten seconds of mashing shows the red warning. */
+
+  var lastKey = -Infinity, flurryStart = 0, mashHide = null;
+  function showMash() {
+    $('mash').hidden = false;
+    clearTimeout(mashHide);
+    mashHide = setTimeout(function () { $('mash').hidden = true; }, 2500);
+  }
+  App.keyAction = function (k) {
+    if (k === ' ' || k === 'Spacebar') return 'green';
+    if (k === 'Enter') return 'back';
+    if (k === 'v' || k === 'V' || k === 'Meta' || k === 'OS') return 'read';
+    return null;
+  };
+  window.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.altKey) && e.key !== 'Meta') return; // leave grown-up shortcuts alone
+    var action = App.keyAction(e.key);
+    if (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter') e.preventDefault();
+    var t = e.timeStamp;
+    var gap = t - lastKey;
+    lastKey = t;
+    if (gap < CFG.flurryGap) {
+      if (t - flurryStart >= CFG.mashTime) showMash();
+      return;
+    }
+    flurryStart = t;
+    if (action === 'green') App.green();
+    else if (action === 'back') App.back();
+    else if (action === 'read') App.read();
+  }, true);
+  window.addEventListener('keyup', function (e) {
+    if (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter') e.preventDefault();
+  }, true);
+
+  /* ---------- Resizing ---------- */
+
+  App.relayout = function (force) {
+    if (state.screen !== 'viewer') return;
+    if (App.Layout) App.Layout.update(force);
+  };
+  var resizeQueued = false;
+  function onResize() {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(function () { resizeQueued = false; App.relayout(); });
+  }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) requestRender(); });
+
+  /* ---------- Go ---------- */
+
+  App.fitDistance = function (dir) { return fitDistance(dir); };
+  App.turnTo = turnTo;
+
+  document.addEventListener('DOMContentLoaded', function () {
+    if (App.Labels) App.Labels.init($('labels'));
+    if (store('shuttle-resume') === '1') {
+      // Back after a reload for a lost 3D picture: skip the start, film and welcome.
+      store('shuttle-resume', null);
+      var card = store('shuttle-resume-card');
+      store('shuttle-resume-card', null);
+      loadEngine();
+      show('viewer');
+      updateNotice();
+      if (card && partById(card)) openPart(card); // the card that was open
+    }
+  });
+})();
+</script>
+<!-- extra scripts -->
+</body>
+</html>
