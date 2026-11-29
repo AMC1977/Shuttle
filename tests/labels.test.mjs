@@ -26,7 +26,35 @@ function everyDot(size) {
   };
 }
 
+// With a card open, that part's dot and name always show; any other dot
+// shows only with its name (no nameless dots cluttering the view).
+function namesWithCard(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    const problems = [];
+    for (let i = 0; i < ids.length; i++) {
+      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await settle(page);
+      const r = await page.evaluate(() => {
+        const vis = (sel) => [...document.querySelectorAll(sel)].filter((e) => !e.hidden).map((e) => e.dataset.part);
+        return { dots: vis('#labels .dot'), names: vis('#labels .name') };
+      });
+      if (!r.dots.includes(ids[i])) problems.push(`${ids[i]}: its dot is not shown`);
+      if (!r.names.includes(ids[i])) problems.push(`${ids[i]}: its name is not shown`);
+      const bare = r.dots.filter((d) => !r.names.includes(d));
+      if (bare.length) problems.push(`${ids[i]}: dots with no name: ${bare.join(', ')}`);
+      if (ids[i] === 'engines') await t.shot('engines');
+    }
+    assert(!problems.length, problems.join('\n'));
+  };
+}
+
 export default [
+  { name: 'with a card open its name shows, and no dot is left without a name, at 390x844', quick: true, run: namesWithCard(PHONE) },
+  { name: 'with a card open its name shows, and no dot is left without a name, at 1280x800', run: namesWithCard(LAPTOP) },
+  { name: 'with a card open its name shows, and no dot is left without a name, at 568x320', run: namesWithCard([568, 320]) },
   { name: 'every dot opens the right card at 1280x800', run: everyDot(LAPTOP) },
   { name: 'every dot opens the right card at 390x844', quick: true, run: everyDot(PHONE) },
   {

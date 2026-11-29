@@ -1,7 +1,7 @@
 // Nothing overlaps at any of the six sizes: names, dots, the card, the
 // buttons, the header and the credit line. Checked with no card, with every
 // card in the tour, and with a card folded away.
-import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, SIZES, PHONE } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, SIZES, PHONE } from './lib/helpers.mjs';
 
 function atSize(size) {
   return async (t) => {
@@ -58,7 +58,42 @@ function framedAtSize(size) {
   };
 }
 
+// Every part's view (end-on ones too) fills the space left over and sits in
+// its middle; the stack stands up when that space is tall and lies down when
+// it is wide.
+function filledAtSize(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const problems = [];
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    for (let i = 0; i < ids.length; i++) {
+      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await settle(page);
+      const f = await modelFrame(page);
+      const { free, model } = f;
+      const fill = Math.max(model.w / free.w, model.h / free.h);
+      const offX = Math.abs(model.x + model.w / 2 - (free.x + free.w / 2)) / free.w;
+      const offY = Math.abs(model.y + model.h / 2 - (free.y + free.h / 2)) / free.h;
+      const r = (n) => Math.round(n);
+      const desc = `model ${r(model.x)},${r(model.y)} ${r(model.w)}x${r(model.h)} in free ${r(free.x)},${r(free.y)} ${r(free.w)}x${r(free.h)}`;
+      if (fill < 0.8) problems.push(`${ids[i]}: fills only ${(fill * 100).toFixed(0)}% (${desc})`);
+      if (offX > 0.06 || offY > 0.06) problems.push(`${ids[i]}: off centre (${desc})`);
+      const upright = await page.evaluate(() => window.App.three.upright);
+      if (free.w > free.h * 1.1 && upright) problems.push(`${ids[i]}: standing up in a wide space (${desc})`);
+      if (free.h > free.w * 1.1 && !upright) problems.push(`${ids[i]}: lying down in a tall space (${desc})`);
+      if (ids[i] === 'chute' || ids[i] === 'flightdeck') await t.shot(ids[i]);
+    }
+    assert(!problems.length, problems.join('\n'));
+  };
+}
+
 export default [
+  ...SIZES.map((size) => ({
+    name: `every part's view fills and centres the space left over at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: filledAtSize(size),
+  })),
   ...SIZES.map((size) => ({
     name: `nothing overlaps at ${size.join('x')}`,
     quick: size[0] === 390,

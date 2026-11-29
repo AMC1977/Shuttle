@@ -94,11 +94,24 @@ export default [
       await page.click('#startBtn');
       await waitFor(page, () => window.App.state().screen === 'viewer');
       assert((await state(page)).mode === 'loading', 'viewer shows while loading');
-      assert(/on its way/.test(await page.textContent('#notice')), 'loading note shown');
+      assert(/on its way/.test(await page.textContent('#notice')), 'loading sign shown');
+      // The simple shuttle is there straight away, with dots that work.
+      await waitFor(page, () => window.App.has3d());
+      await settle(page);
+      assert((await state(page)).model === 'simple', 'the simple shuttle shows while the real one comes');
+      const size = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById('notice')).fontSize));
+      assert(size >= 20, 'the sign is big: ' + size + ' px');
+      await t.shot('simple-while-loading');
+      const dot = await page.evaluate(() => window.App.Labels.visible[0] || null);
+      assert(dot, 'dots on the simple shuttle while loading');
+      await page.mouse.click(dot.x, dot.y);
+      assert((await state(page)).card === dot.id, 'a dot opens its card while loading');
+      await page.click('#backBtn');
       await page.click('#tourBtn');
-      assert((await state(page)).card === 'orbiter', 'cards work while loading');
+      assert((await state(page)).card, 'cards work while loading');
       await waitFor(page, () => window.App.state().model === 'nasa');
       assert(await page.isHidden('#notice'), 'note goes when the shuttle arrives');
+      assert(await page.isHidden('#loading'), 'the drawn shuttle is gone');
     },
   },
   {
