@@ -189,7 +189,7 @@
     if (!viewer || viewer.hidden) return;
     var W = window.innerWidth, H = window.innerHeight;
     var st = App.st || {};
-    var key = [W, H, st.card || '-', st.folded ? 1 : 0, st.mode, el('notice').textContent, el('readBtn').hidden ? 0 : 1].join('|');
+    var key = [W, H, st.card || '-', st.folded ? 1 : 0, st.mode, st.model, el('notice').textContent, el('readBtn').hidden ? 0 : 1].join('|');
     var list = steps(W, H, !!st.card);
     var pick = Layout.cache[key];
     if (pick == null || force) {
@@ -207,6 +207,11 @@
     Layout.current = list[pick].name;
     var free = freeRect(W, H);
     if (shown(el('message'))) placeMessage(free);
+    var ld = el('loading');
+    if (!ld.hidden) {
+      ld.style.left = free.x + 'px'; ld.style.top = free.y + 'px';
+      ld.style.width = free.w + 'px'; ld.style.height = free.h + 'px';
+    }
     Layout.free = free;
     Layout.rects = uiRects();
     if (App.setFreeRect) App.setFreeRect(free);
@@ -234,13 +239,14 @@
       dot.className = 'dot';
       dot.setAttribute('data-part', p.id);
       dot.hidden = true;
-      var name = document.createElement('button');
-      name.type = 'button';
+      // Names let every touch through to the shuttle, so a drag, pinch or
+      // wheel that starts on one still turns or zooms it. Taps are decided in
+      // Labels.tapAt.
+      var name = document.createElement('div');
       name.className = 'name';
       name.textContent = p.label;
       name.setAttribute('data-part', p.id);
       name.hidden = true;
-      name.addEventListener('click', function () { App.openPart(p.id); });
       container.appendChild(dot);
       container.appendChild(name);
       Labels.els[p.id] = { dot: dot, name: name, w: 0, h: 0 };
@@ -269,6 +275,15 @@
   }
 
   function nameRect(side, x, y, w, h) {
+    var far = side.length === 2 && /\d/.test(side[1]) ? +side[1] : 1;
+    if (far > 1) {
+      var g = GAP * (far === 2 ? 2.5 : 4);
+      side = side[0];
+      if (side === 'r') return { x: x + g, y: y - h / 2, w: w, h: h };
+      if (side === 'l') return { x: x - g - w, y: y - h / 2, w: w, h: h };
+      if (side === 't') return { x: x - w / 2, y: y - g - h, w: w, h: h };
+      return { x: x - w / 2, y: y + g, w: w, h: h };
+    }
     switch (side) {
       case 'r': return { x: x + GAP, y: y - h / 2, w: w, h: h };
       case 'l': return { x: x - GAP - w, y: y - h / 2, w: w, h: h };
@@ -284,7 +299,7 @@
   Labels.update = function (force) {
     var three = App.three, st = App.st || {};
     if (!Labels.container) return;
-    if (!three || !three.ready || st.mode !== '3d' || st.screen !== 'viewer' || !three.meshes.length) { hideAll(); return; }
+    if (!App.has3d() || st.screen !== 'viewer') { hideAll(); return; }
     var W = window.innerWidth, H = window.innerHeight;
     var ui = Layout.rects || [];
     var now = performance.now();
@@ -343,6 +358,9 @@
       if (!e.w) { e.name.hidden = false; e.w = e.name.offsetWidth; e.h = e.name.offsetHeight; }
       var prev = Labels.side[v.id];
       var sides = prev ? [prev].concat(SIDES.filter(function (s) { return s !== prev; })) : SIDES;
+      // The open card's part always gets its name: it may sit further out.
+      var current = st.card === v.id;
+      if (current) sides = sides.concat(['r2', 'l2', 't2', 'b2', 'r3', 'l3', 't3', 'b3']);
       var chosen = null, rect = null;
       for (var i = 0; i < sides.length && !chosen; i++) {
         var r = nameRect(sides[i], v.x, v.y, e.w, e.h);
@@ -367,13 +385,22 @@
         e.name.classList.toggle('dim', !!st.card && st.card !== v.id);
       } else {
         e.name.hidden = true;
+        // A dot with no name is just clutter: hide it, unless it is the open card's part.
+        if (!current) { e.dot.hidden = true; v.gone = true; }
       }
     });
+    visible = visible.filter(function (v) { return !v.gone; });
     Labels.visible = visible;
     Labels.names = placed;
   };
 
   Labels.tapAt = function (x, y) {
+    // A tap on a name opens its part.
+    for (var i = 0; i < Labels.names.length; i++) {
+      var n = Labels.names[i];
+      if (x >= n.x - 4 && x <= n.x + n.w + 4 && y >= n.y - 4 && y <= n.y + n.h + 4) { App.openPart(n.id); return; }
+    }
+    // Otherwise the nearest dot, if the tap is on or near one.
     var best = null, bestD = 48 * 48;
     Labels.visible.forEach(function (v) {
       var d = (v.x - x) * (v.x - x) + (v.y - y) * (v.y - y);

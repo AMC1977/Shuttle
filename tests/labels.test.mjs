@@ -38,7 +38,10 @@ export default [
       const names = await page.$$eval('#labels .name:not([hidden])', (els) => els.map((e) => e.dataset.part));
       assert(names.length >= 6, 'at least 6 names shown, got ' + names.length);
       for (const id of names) {
-        await page.click(`#labels .name[data-part="${id}"]`);
+        // Names let touches through to the shuttle; a tap on one is decided there.
+        const nb = await page.locator(`#labels .name[data-part="${id}"]`).boundingBox();
+        if (!nb) continue;
+        await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
         assert((await state(page)).card === id, 'name ' + id + ' opened ' + (await state(page)).card);
         await page.evaluate(() => { window.App.closeCard(); window.App.three.camera.position.set(0, 0, 0); });
         await page.reload();

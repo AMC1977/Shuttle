@@ -173,7 +173,6 @@ export default [
   },
   {
     name: 'while the shuttle is on its way the screen is not blank',
-    todo: 'loading shows only a black screen and one line of small yellow text; on slow 3G this lasted about 18 s after the welcome sign. What the child sees while waiting is not built yet',
     run: async (t) => {
       const page = await openPage(t, { size: PHONE, rules: { 'lib/three.min.js': 'slow:8000' }, test: { welcomeMax: 600 } });
       await page.click('#startBtn');

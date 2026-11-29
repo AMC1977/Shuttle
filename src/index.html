@@ -65,6 +65,16 @@
   #header h1 { font-size: var(--head-font); line-height: 1.25; margin: 0; white-space: nowrap;
     overflow: hidden; text-shadow: 0 1px 3px #000; }
   #notice { margin: 2px 0 0; font-size: 14px; line-height: 1.3; color: #ffd27a; }
+  #notice.big { display: inline-block; margin-top: 6px; font-size: 22px; font-weight: 800; line-height: 1.2;
+    color: #000; background: #ffcc33; padding: 8px 16px; border-radius: 22px; white-space: nowrap;
+    animation: glow 1.6s ease-in-out infinite alternate; }
+  .lay-head-s #notice.big { font-size: 17px; padding: 6px 12px; }
+  @keyframes glow { from { transform: scale(1); } to { transform: scale(1.05); } }
+  #loading { position: fixed; z-index: 1; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  #loading svg { height: 80%; max-width: 80%; }
+  #loading .bob { animation: bob 2s ease-in-out infinite alternate; transform-origin: 60px 100px; }
+  @keyframes bob { from { transform: translateY(4px); } to { transform: translateY(-6px); } }
+  @media (prefers-reduced-motion: reduce) { #notice.big, #loading .bob { animation: none; } }
   .lay-head-s #header h1 { font-size: 17px; }
   .lay-head-s #notice { font-size: 12px; }
   .lay-head-hide.card-open #header { display: none; }
@@ -104,7 +114,7 @@
   #labels .dot { position: absolute; left: 0; top: 0; width: 18px; height: 18px; margin: -12px 0 0 -12px;
     border-radius: 50%; background: #ffcc33; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(0,0,0,0.6); }
   #labels .dot.on { width: 24px; height: 24px; margin: -15px 0 0 -15px; background: #ff8a00; }
-  #labels .name { position: absolute; left: 0; top: 0; pointer-events: auto; font-size: 15px; font-weight: 700;
+  #labels .name { position: absolute; left: 0; top: 0; pointer-events: none; font-size: 15px; font-weight: 700;
     line-height: 16px; padding: 7px 10px; border-radius: 15px; background: rgba(0,0,0,0.75); color: #fff;
     border: 1px solid rgba(255,255,255,0.45); white-space: nowrap; }
   #labels .name.on { background: #ff8a00; color: #000; border-color: #fff; }
@@ -139,6 +149,18 @@
     <h1>Space Shuttle Discovery</h1>
     <p id="notice" hidden></p>
   </header>
+  <div id="loading" hidden aria-hidden="true">
+    <svg viewBox="0 0 120 200" role="img">
+      <g class="bob">
+        <path d="M60 8 C72 22 74 40 74 52 L74 168 L46 168 L46 52 C46 40 48 22 60 8 Z" fill="#c0622a"/>
+        <path d="M34 40 C40 48 41 56 41 62 L41 176 L27 176 L27 62 C27 56 28 48 34 40 Z" fill="#f2ead8"/>
+        <path d="M86 40 C92 48 93 56 93 62 L93 176 L79 176 L79 62 C79 56 80 48 86 40 Z" fill="#f2ead8"/>
+        <path d="M60 60 C66 66 68 76 68 84 L68 150 L84 166 L84 174 L36 174 L36 166 L52 150 L52 84 C52 76 54 66 60 60 Z" fill="#ffffff"/>
+        <path d="M57 70 L63 70 L63 76 L57 76 Z" fill="#222"/>
+        <path d="M27 176 L41 176 L43 186 L25 186 Z M79 176 L93 176 L95 186 L77 186 Z" fill="#888"/>
+      </g>
+    </svg>
+  </div>
   <div id="message" hidden><p id="messageText"></p><button id="retryBtn" class="btn plain" type="button" hidden>Try again</button></div>
   <aside id="card" hidden aria-live="polite">
     <div class="card-head">
@@ -257,7 +279,9 @@
     (function wait() {
       if (state.screen !== 'welcome') return;
       var t = Date.now() - welcomeT0;
-      if ((ready && t >= CFG.welcomeMin) || t >= CFG.welcomeMax) enterViewer();
+      // Go on when the real shuttle is ready, or a little later with the simple one.
+      if (t >= CFG.welcomeMin && (ready || (has3d() && t >= CFG.welcomeMin + 1500))) enterViewer();
+      else if (t >= CFG.welcomeMax) enterViewer();
       else setTimeout(wait, 100);
     })();
   }
@@ -332,10 +356,13 @@
   function updateNotice() {
     var n = $('notice');
     var text = '';
-    if (state.mode === 'loading') text = 'The shuttle is on its way…';
+    if (state.mode === 'loading') text = 'The shuttle is on its way!';
     else if (state.mode === '3d' && state.model === 'simple') text = 'A simple shuttle. The detailed one didn’t load.';
     n.textContent = text;
     n.hidden = !text;
+    n.classList.toggle('big', state.mode === 'loading');
+    // Before three.js arrives there is nothing 3D to show: a drawn shuttle instead.
+    $('loading').hidden = !(state.mode === 'loading' && !has3d());
     $('message').hidden = state.mode !== 'flat' || !!state.card;
     // Credit the NASA model only while it is the one on screen.
     $('credit').hidden = state.model !== 'nasa';
@@ -343,6 +370,13 @@
   }
 
   /* ---------- The 3D scene ---------- */
+
+  // True once there is a shuttle to draw (the simple one counts).
+  function has3d() {
+    var three = App.three;
+    return !!(three && three.ready && three.meshes.length && state.mode !== 'flat');
+  }
+  App.has3d = has3d;
 
   var dirty = true;
   function requestRender() { dirty = true; }
@@ -411,9 +445,15 @@
     function settle() { if (!settled) { settled = true; resolve(); } }
     function fail() {
       clearTimeout(timer);
-      if (state.model !== 'nasa') useModel(buildSimpleShuttle(), 'simple');
+      if (state.model !== 'nasa') {
+        if (state.model !== 'simple') useModel(buildSimpleShuttle(), 'simple');
+        state.mode = '3d';
+        updateNotice();
+      }
       settle();
     }
+    // Something to look at straight away: the simple shuttle, until the real one arrives.
+    try { useModel(buildSimpleShuttle(), 'simple'); } catch (e) {}
     function arm() { clearTimeout(timer); timer = setTimeout(fail, CFG.modelTimeout); }
     try {
       var loader = new THREE.GLTFLoader();
@@ -426,6 +466,8 @@
         clearTimeout(timer);
         try { draco.dispose(); } catch (e) {}
         try { useModel(gltf.scene, 'nasa'); } catch (e) { fail(); return; }
+        state.mode = '3d';
+        updateNotice();
         settle();
       }, function () { if (!settled) arm(); }, function () { try { draco.dispose(); } catch (e) {} fail(); });
     } catch (e) { fail(); }
@@ -465,27 +507,31 @@
         });
       });
     });
+    var swap = three.meshes.length > 0; // the real shuttle replacing the simple one
     three.model.add(obj);
     three.meshes = meshes;
     three.upright = null;
-    orient(false);
-    // Start looking from the front and the left, a little above.
-    var startDir = (three.upright ? new THREE.Vector3(0.3, 0.55, -1) : new THREE.Vector3(1, 0.42, -0.75))
-      .normalize().applyQuaternion(three.model.quaternion);
-    three.camera.position.copy(three.controls.target).addScaledVector(startDir, 60);
-    three.zoom = 1;
+    orient(swap);
+    if (!swap) {
+      // Start looking from the front and the left, a little above.
+      var startDir = (three.upright ? new THREE.Vector3(0.3, 0.55, -1) : new THREE.Vector3(1, 0.42, -0.75))
+        .normalize().applyQuaternion(three.model.quaternion);
+      three.camera.position.copy(three.controls.target).addScaledVector(startDir, 60);
+      three.fitDist = 0;
+    }
     state.model = kind;
-    state.mode = '3d';
     updateNotice();
-    applyView(true);
+    applyView(!swap);
     if (App.Labels) App.Labels.reset();
   }
 
-  /* On a tall screen the stack stands up, nose to the sky, as it did on the
-     launch pad. On a wide screen it lies down. The camera keeps its view. */
+  /* When the space left over is tall, the stack stands up, nose to the sky,
+     as it did on the launch pad. When it is wide, the stack lies down.
+     The camera keeps its view of the model. */
   function orient(keepView) {
     var three = App.three;
-    var up = window.innerHeight > window.innerWidth * 1.1;
+    var f = freeRectNow();
+    var up = f.h > f.w * 1.1;
     if (three.upright === up) return false;
     var old = three.model.quaternion.clone();
     var offset = three.camera.position.clone().sub(three.controls.target);
@@ -566,85 +612,131 @@
   }
   App.buildSimpleShuttle = buildSimpleShuttle;
 
-  /* ---------- Framing the model in the space left over ---------- */
+  /* ---------- Framing the model in the space left over ----------
+     The camera orbits the middle of the model. Framing measures the model's
+     outline on screen from the current direction, picks the distance where
+     that outline fits the space left over, then slides the picture (without
+     changing its scale) so the outline sits in the middle of that space.
+     Zoom is kept as a ratio of that fitting distance, so folding the card,
+     turning the phone or a new model never shrinks or crops the shuttle. */
 
+  var FOV = 40;
   var tmpV = null;
-  function fitDistance(dir) {
-    var three = App.three, cam = three.camera, box = three.box, free = three.free;
-    var W = window.innerWidth, H = window.innerHeight;
-    if (!free) free = { x: 0, y: 0, w: W, h: H };
-    var target = three.controls.target;
-    var saved = cam.position.clone();
-    var size = box.getSize(new THREE.Vector3()).length();
-    var margin = Math.max(6, Math.min(free.w, free.h) * 0.05);
-    var corners = three.fitPoints;
-    if (!corners || !corners.length) {
-      corners = [];
-      for (var i = 0; i < 8; i++) corners.push(new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
-    }
-    tmpV = tmpV || new THREE.Vector3();
-    function fits(d) {
-      cam.position.copy(target).addScaledVector(dir, d);
-      cam.lookAt(target);
-      cam.updateMatrixWorld();
-      for (var i = 0; i < corners.length; i++) {
-        tmpV.copy(corners[i]).project(cam);
-        if (tmpV.z > 1 || tmpV.z < -1) return false;
-        var x = (tmpV.x + 1) / 2 * W, y = (1 - tmpV.y) / 2 * H;
-        if (x < free.x + margin || x > free.x + free.w - margin || y < free.y + margin || y > free.y + free.h - margin) return false;
-      }
-      return true;
-    }
-    var lo = size * 0.3, hi = size * 30;
-    for (var k = 0; k < 24; k++) { var mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
-    cam.position.copy(saved);
-    cam.lookAt(target);
-    return hi;
+  function screenRect() { return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }; }
+  function freeRectNow() { return (App.three && App.three.free) || screenRect(); }
+
+  function fitPoints() {
+    var three = App.three, box = three.box;
+    if (three.fitPoints && three.fitPoints.length) return three.fitPoints;
+    var c = [];
+    for (var i = 0; i < 8; i++) c.push(new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+    return c;
   }
+
+  // Slide the picture by (dx, dy) CSS pixels, keeping the same scale as an unshifted view.
+  function applyShift(dx, dy) {
+    var three = App.three, cam = three.camera;
+    var W = window.innerWidth, H = window.innerHeight;
+    var fw = W + 2 * Math.abs(dx), fh = H + 2 * Math.abs(dy);
+    cam.fov = 2 * Math.atan(Math.tan(FOV * Math.PI / 360) * fh / H) * 180 / Math.PI;
+    cam.aspect = fw / fh;
+    cam.setViewOffset(fw, fh, Math.abs(dx) - dx, Math.abs(dy) - dy, W, H);
+    cam.updateProjectionMatrix();
+  }
+
+  // The model's outline on screen (no slide) with the camera at distance d along dir.
+  function measure(dir, d, pts) {
+    var three = App.three, cam = three.camera, target = three.controls.target;
+    var W = window.innerWidth, H = window.innerHeight;
+    cam.position.copy(target).addScaledVector(dir, d);
+    cam.lookAt(target);
+    cam.updateMatrixWorld();
+    tmpV = tmpV || new THREE.Vector3();
+    var b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+    for (var i = 0; i < pts.length; i++) {
+      tmpV.copy(pts[i]).project(cam);
+      if (tmpV.z > 1 || tmpV.z < -1) return null;
+      var x = (tmpV.x + 1) / 2 * W, y = (1 - tmpV.y) / 2 * H;
+      if (x < b.x0) b.x0 = x; if (x > b.x1) b.x1 = x;
+      if (y < b.y0) b.y0 = y; if (y > b.y1) b.y1 = y;
+    }
+    return b;
+  }
+
+  // Work out (without moving anything) how to frame the model from dir at a zoom.
+  function planFrame(dir, zoom) {
+    var three = App.three, cam = three.camera;
+    var W = window.innerWidth, H = window.innerHeight;
+    var free = freeRectNow();
+    var saved = cam.position.clone();
+    var shift = three.shift || { dx: 0, dy: 0 };
+    cam.fov = FOV; cam.aspect = W / H; cam.clearViewOffset(); cam.updateProjectionMatrix();
+    var pts = fitPoints();
+    var margin = Math.max(6, Math.min(free.w, free.h) * 0.05);
+    var size = three.box.getSize(new THREE.Vector3()).length();
+    var lo = size * 0.2, hi = size * 30;
+    for (var k = 0; k < 26; k++) {
+      var mid = (lo + hi) / 2, b = measure(dir, mid, pts);
+      if (b && b.x1 - b.x0 <= free.w - 2 * margin && b.y1 - b.y0 <= free.h - 2 * margin) hi = mid; else lo = mid;
+    }
+    var d = hi * zoom;
+    var m = measure(dir, d, pts) || measure(dir, hi, pts);
+    var plan = { dir: dir.clone(), fit: hi, zoom: zoom, d: d, dx: 0, dy: 0 };
+    if (m) {
+      plan.dx = free.x + free.w / 2 - (m.x0 + m.x1) / 2;
+      plan.dy = free.y + free.h / 2 - (m.y0 + m.y1) / 2;
+    }
+    cam.position.copy(saved);
+    cam.lookAt(three.controls.target);
+    applyShift(shift.dx, shift.dy);
+    return plan;
+  }
+
+  function useFrame(plan) {
+    var three = App.three;
+    three.renderer.setSize(window.innerWidth, window.innerHeight);
+    three.camera.position.copy(three.controls.target).addScaledVector(plan.dir, plan.d);
+    three.shift = { dx: plan.dx, dy: plan.dy };
+    applyShift(plan.dx, plan.dy);
+    three.fitDist = plan.fit;
+    three.zoom = plan.zoom;
+    three.controls.minDistance = plan.fit * 0.3;
+    three.controls.maxDistance = plan.fit * 2.2;
+    three.controls.update();
+    requestRender();
+    if (App.Labels) App.Labels.update(true);
+  }
+
+  function fitDistance(dir) { return planFrame(dir, 1).fit; }
 
   function viewDir() {
     var three = App.three;
     return three.camera.position.clone().sub(three.controls.target).normalize();
   }
 
-  function setViewOffset(free) {
-    var three = App.three, cam = three.camera;
-    var W = window.innerWidth, H = window.innerHeight;
-    three.renderer.setSize(W, H);
-    var dx = free ? free.x + free.w / 2 - W / 2 : 0;
-    var dy = free ? free.y + free.h / 2 - H / 2 : 0;
-    var fw = W + 2 * Math.abs(dx), fh = H + 2 * Math.abs(dy);
-    cam.aspect = fw / fh;
-    cam.setViewOffset(fw, fh, Math.abs(dx) - dx, Math.abs(dy) - dy, W, H);
-    cam.updateProjectionMatrix();
+  // The child's zoom, as a ratio of the fitting distance at the last framing.
+  function currentZoom() {
+    var three = App.three;
+    if (!three.fitDist) return 1;
+    var z = three.camera.position.distanceTo(three.controls.target) / three.fitDist;
+    return Math.max(0.3, Math.min(2.2, z));
+  }
+
+  function applyView(reset) {
+    var three = App.three;
+    if (!has3d()) return;
+    anim = null;
+    useFrame(planFrame(viewDir(), reset ? 1 : currentZoom()));
   }
 
   // Called by the layout search with the free rectangle (in CSS pixels).
-  function applyView(reset) {
-    var three = App.three;
-    if (!three || !three.ready) return;
-    var dir = viewDir();
-    var dist = three.camera.position.distanceTo(three.controls.target);
-    var zoom = three.zoom || 1;
-    if (!reset && three.lastFree) { setViewOffset(three.lastFree); zoom = dist / fitDistance(dir); }
-    setViewOffset(three.free);
-    var fit = fitDistance(dir);
-    zoom = Math.max(0.3, Math.min(2.2, zoom));
-    three.zoom = zoom;
-    three.camera.position.copy(three.controls.target).addScaledVector(dir, fit * zoom);
-    three.controls.minDistance = fit * 0.3;
-    three.controls.maxDistance = fit * 2.2;
-    three.controls.update();
-    three.lastFree = three.free;
-    requestRender();
-    if (App.Labels) App.Labels.update(true);
-  }
   App.setFreeRect = function (free) {
     var three = App.three;
     if (!three || !three.ready) return;
     var old = three.free;
     three.free = free;
-    if (state.mode === '3d' && three.meshes.length && orient(true)) {
+    if (!has3d()) return;
+    if (orient(true)) {
       three.lastW = window.innerWidth; three.lastH = window.innerHeight;
       applyView(true);
       return;
@@ -656,44 +748,38 @@
     }
   };
 
-  /* Turn the camera to look at a part. */
+  /* Turn the camera to look at a part, showing the whole shuttle again. */
   var anim = null;
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   function turnTo(view) {
     var three = App.three;
-    if (!three || !three.ready || state.mode !== '3d' || !view) return;
+    if (!has3d() || !view) return;
     var to = new THREE.Vector3(view[0], view[1], view[2]).normalize().applyQuaternion(three.model.quaternion);
-    var from = viewDir();
-    var d0 = three.camera.position.distanceTo(three.controls.target);
-    // Show the whole shuttle again, turned so the part faces us.
-    var d1 = fitDistance(to);
-    three.zoom = 1;
-    if (reduceMotion || T.instant) {
-      three.camera.position.copy(three.controls.target).addScaledVector(to, d1);
-      three.controls.update();
-      anim = null;
-      requestRender();
-      return;
-    }
-    anim = { from: from, to: to, d0: d0, d1: d1, t0: performance.now(), ms: 800 };
+    var plan = planFrame(to, 1);
+    if (reduceMotion || T.instant) { anim = null; useFrame(plan); return; }
+    var s = three.shift || { dx: 0, dy: 0 };
+    anim = { from: viewDir(), d0: three.camera.position.distanceTo(three.controls.target),
+             dx0: s.dx, dy0: s.dy, plan: plan, t0: performance.now(), ms: 800 };
   }
   function stepAnim(now) {
-    var three = App.three;
+    var three = App.three, p = anim.plan;
     var k = Math.min(1, (now - anim.t0) / anim.ms);
     var e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-    var dir = anim.from.clone().lerp(anim.to, e);
+    if (k >= 1) { anim = null; useFrame(p); return; }
+    var dir = anim.from.clone().lerp(p.dir, e);
     if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
     dir.normalize();
-    three.camera.position.copy(three.controls.target).addScaledVector(dir, anim.d0 + (anim.d1 - anim.d0) * e);
+    three.camera.position.copy(three.controls.target).addScaledVector(dir, anim.d0 + (p.d - anim.d0) * e);
+    three.shift = { dx: anim.dx0 + (p.dx - anim.dx0) * e, dy: anim.dy0 + (p.dy - anim.dy0) * e };
+    applyShift(three.shift.dx, three.shift.dy);
     three.controls.update();
-    if (k >= 1) anim = null;
     requestRender();
   }
 
   function loop(now) {
     requestAnimationFrame(loop);
     var three = App.three;
-    if (state.screen !== 'viewer' || document.hidden || state.mode !== '3d') return;
+    if (state.screen !== 'viewer' || document.hidden || !has3d()) return;
     if (anim) stepAnim(now);
     var moved = three.controls.update();
     if (dirty || moved) {
@@ -851,7 +937,8 @@
 
   $('startBtn').addEventListener('click', start);
   $('skipBtn').addEventListener('click', function () { App.skipFilm(); });
-  $('welcome').addEventListener('click', enterViewer);
+  // A second tap on Start lands here; give the welcome sign a moment first.
+  $('welcome').addEventListener('click', function () { if (Date.now() - welcomeT0 >= 800) enterViewer(); });
   $('tourBtn').addEventListener('click', nextPart);
   $('nextBtn').addEventListener('click', nextPart);
   $('backBtn').addEventListener('click', closeCard);
