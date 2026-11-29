@@ -1,0 +1,98 @@
+// Shared helpers for the tests. Wait on conditions, not fixed sleeps.
+
+import { startServer } from './server.mjs';
+
+export const SIZES = [
+  [390, 844], [320, 568], [844, 390], [667, 375], [568, 320], [1280, 800],
+];
+export const PHONE = [390, 844];
+export const LAPTOP = [1280, 800];
+
+export function assert(cond, msg) { if (!cond) throw new Error(msg); }
+
+// Opens the page in a fresh browser context with its own server.
+//   rules: files to break (see server.mjs); test: extra window.__TEST__ settings;
+//   film: override the page's film; init: script run before the page loads.
+export async function openPage(t, { size = PHONE, rules, test = {}, film, init, touch = false } = {}) {
+  const server = await startServer({ rules, film, test: { welcomeMin: 300, instant: true, preserve: true, ...test } });
+  t.cleanup(() => server.close());
+  const context = await t.browser.newContext({
+    viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: touch, reducedMotion: 'reduce',
+  });
+  t.cleanup(() => context.close());
+  if (init) await context.addInitScript(init);
+  const page = await context.newPage();
+  page.errors = [];
+  page.on('pageerror', (e) => page.errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') page.errors.push(m.text()); });
+  page.server = server;
+  t.page = page;
+  await page.goto(server.url);
+  return page;
+}
+
+export const state = (page) => page.evaluate(() => window.App.state());
+
+export async function waitFor(page, fn, arg, timeout = 30000) {
+  await page.waitForFunction(fn, arg, { timeout, polling: 50 });
+}
+
+// Start, then on to the shuttle. Waits until the 3D (or the flat message) is ready.
+export async function toShuttle(page, { press = false } = {}) {
+  if ((await state(page)).screen === 'start') {
+    if (press) await page.keyboard.press('Space'); else await page.click('#startBtn');
+  }
+  await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode !== 'loading', null, 45000);
+  await settle(page);
+}
+
+// Two animation frames, so labels and layout have caught up.
+export async function settle(page) {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (window.App.Labels) window.App.Labels.update(true);
+    r();
+  }))));
+}
+
+// Everything on screen that must not overlap, with any problems found.
+export function layoutProblems(page) {
+  return page.evaluate(() => {
+    const W = innerWidth, H = innerHeight, problems = [];
+    const shown = (e) => e && !e.hidden && e.getClientRects().length && e.getBoundingClientRect().width > 0;
+    const r = (e, id) => { const b = e.getBoundingClientRect(); return { id, x: b.left, y: b.top, w: b.width, h: b.height }; };
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const ui = ['header', 'card', 'tourBtn', 'credit', 'message'].map((id) => document.getElementById(id)).filter(shown).map((e) => r(e, e.id));
+    const buttons = [...document.querySelectorAll('#viewer .btn')].filter(shown).map((e) => r(e, e.id));
+    const names = [...document.querySelectorAll('#labels .name')].filter(shown).map((e) => r(e, 'name:' + e.dataset.part));
+    const dots = [...document.querySelectorAll('#labels .dot')].filter(shown).map((e) => {
+      const b = e.getBoundingClientRect(); return { id: 'dot:' + e.dataset.part, cx: b.left + b.width / 2, cy: b.top + b.height / 2, x: b.left, y: b.top, w: b.width, h: b.height };
+    });
+    const all = ui.concat(names);
+    for (const a of all.concat(buttons)) if (a.x < -0.5 || a.y < -0.5 || a.x + a.w > W + 0.5 || a.y + a.h > H + 0.5) problems.push(a.id + ' off screen');
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) if (hit(all[i], all[j])) problems.push(all[i].id + ' overlaps ' + all[j].id);
+    for (const d of dots) {
+      for (const u of ui) if (hit(d, u)) problems.push(d.id + ' under ' + u.id);
+      for (const n of names) if (d.cx > n.x && d.cx < n.x + n.w && d.cy > n.y && d.cy < n.y + n.h) problems.push(n.id + ' hides ' + d.id);
+    }
+    for (const b of buttons) if (b.h < 44 - 0.5 || b.w < 44 - 0.5) problems.push(b.id + ' smaller than 44 px');
+    for (const id of ['cardTitle', 'cardText', 'nextBtn', 'readBtn', 'backBtn', 'tourBtn']) {
+      const e = document.getElementById(id);
+      if (shown(e) && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)) problems.push(id + ' text cut off');
+    }
+    const body = document.querySelector('#card .card-body');
+    if (shown(body) && body.scrollHeight > body.clientHeight + 1) problems.push('card text cut off');
+    return problems;
+  });
+}
+
+// Fraction of non-black pixels in the middle of a screenshot of the canvas.
+export async function litFraction(page, sharp) {
+  const png = await page.screenshot();
+  const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+  let lit = 0, n = 0;
+  for (let y = 0; y < info.height; y += 4) for (let x = 0; x < info.width; x += 4) {
+    const i = (y * info.width + x) * info.channels;
+    n++; if (data[i] + data[i + 1] + data[i + 2] > 120) lit++;
+  }
+  return lit / n;
+}
