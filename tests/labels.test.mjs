@@ -1,5 +1,5 @@
 // Dots and names on the model. Every dot, and every name, opens the right card.
-import { openPage, toShuttle, state, assert, settle, PHONE, LAPTOP, SIZES } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, atRest, PHONE, LAPTOP, SIZES } from './lib/helpers.mjs';
 
 async function dotFor(page, id) {
   await page.evaluate((id) => { window.App.openPart(id); window.App.closeCard(); }, id);
@@ -135,7 +135,38 @@ function clearMargin(size) {
   };
 }
 
+
+// A child taps a dot twice, quickly. The card opens and the camera turns to
+// the part, so another dot (or name) can slide under the finger. The second
+// tap must not swap to a different card. Motion on, as on a real phone.
+function doubleTapDot(size) {
+  return async (t) => {
+    const page = await openPage(t, { size, touch: true, motion: true });
+    await toShuttle(page);
+    await atRest(page);
+    const ids = await page.evaluate(() => window.App.Labels.visible.map((v) => v.id));
+    const swapped = [];
+    for (const id of ids) {
+      await page.evaluate(() => window.App.closeCard());
+      await atRest(page);
+      await page.waitForTimeout(850); // clear of the last tap's flurry
+      const d = await page.evaluate((id) => window.App.Labels.visible.find((v) => v.id === id) || null, id);
+      if (!d) continue;
+      await page.touchscreen.tap(d.x, d.y);
+      const first = (await state(page)).card;
+      await page.waitForTimeout(250); // a quick second tap is the behaviour under test
+      await page.touchscreen.tap(d.x + 2, d.y + 2);
+      await settle(page);
+      const second = (await state(page)).card;
+      if (second !== first) { swapped.push(`${id} dot: ${first} card swapped to ${second}`); await t.shot('swapped-' + id); }
+    }
+    assert(!swapped.length, 'a quick second tap on the same dot opened a different card: ' + swapped.join('; '));
+  };
+}
+
 export default [
+  { name: 'a quick double tap on a dot keeps that dot\'s card at 390x844', run: doubleTapDot(PHONE) },
+  { name: 'a quick double tap on a dot keeps that dot\'s card at 320x568', run: doubleTapDot([320, 568]) },
   { name: 'each name is clearly nearer its own dot at 844x390', run: clearMargin([844, 390]) },
   { name: 'each name is clearly nearer its own dot at 390x844', run: clearMargin(PHONE) },
   {

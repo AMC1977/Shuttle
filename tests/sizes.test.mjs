@@ -166,6 +166,49 @@ async function viewAfterSwing(page, what) {
 
 const motionTests = [
   {
+    name: 'at 320x568 with motion on, the real shuttle arriving mid-swing still ends on that part\'s own view',
+    run: async (t) => {
+      // On a slow line the drawn 3D shuttle shows first. The child opens a
+      // card, the stack swings, and the NASA model lands during the swing.
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+      await page.click('#startBtn');
+      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+      await atRest(page);
+      assert((await state(page)).model === 'simple', 'the simple shuttle shows while the real one is held back');
+      await page.evaluate(() => window.App.openPart('engines')); // what a tap on its dot does
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      release();
+      await page.waitForFunction(() => window.App.state().model === 'nasa', null, { timeout: 30000, polling: 50 });
+      const problems = await viewAfterSwing(page, 'model arrived mid-swing');
+      if (problems.length) await t.shot('after-swap');
+      assert(!problems.length, problems.join('\n'));
+    },
+  },
+  {
+    name: 'at 1280x800 zoomed right in, letting go keeps the shuttle and its dots on screen',
+    run: async (t) => {
+      // A child zooms all the way in (wheel or trackpad pinch). The gentle
+      // refit after letting go must not slide the view off to a blank wall.
+      const page = await openPage(t, { size: [1280, 800], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      await page.mouse.move(380, 320);
+      const atLimit = () => page.evaluate(() => { const c = window.App.three.controls; return c.object.position.distanceTo(c.target) < c.minDistance + 0.5; });
+      for (let i = 0; i < 80 && !(await atLimit()); i++) { await page.mouse.wheel(0, -300); await settle(page); }
+      await atRest(page, 10);
+      await settle(page);
+      const s = await page.evaluate(() => ({ dx: window.App.three.shift.dx, dy: window.App.three.shift.dy, dots: window.App.Labels.visible.length }));
+      const problems = [];
+      if (Math.hypot(s.dx, s.dy) > 1280) problems.push(`the view slid ${Math.round(s.dx)},${Math.round(s.dy)} px off the middle`);
+      if (s.dots < 2) problems.push(`only ${s.dots} dots left on screen`);
+      if (problems.length) await t.shot('zoomed-in');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
     name: 'with motion on, after a hand turn the shuttle glides back into the middle',
     run: async (t) => {
       const page = await openPage(t, { size: PHONE, motion: true });

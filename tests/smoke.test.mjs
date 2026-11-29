@@ -1,6 +1,6 @@
 // The main path: Start, welcome sign, then the 3D shuttle.
 import { createRequire } from 'node:module';
-import { openPage, toShuttle, state, waitFor, assert, settle, litFraction, layoutProblems, framingProblems, SIZES, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, waitFor, assert, settle, litFraction, layoutProblems, framingProblems, atRest, SIZES, PHONE, LAPTOP } from './lib/helpers.mjs';
 const sharp = createRequire(import.meta.url)('sharp');
 
 async function main(t, size) {
@@ -101,6 +101,64 @@ export default [
       assert(s.card, `the second tap closed the card (green Next was ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}x${Math.round(b.height)}; red Back is ${Math.round(back.x)},${Math.round(back.y)} ${Math.round(back.width)}x${Math.round(back.height)})`);
     },
   })),
+  ...SIZES.map((size) => ({
+    name: `a second tap a little above the green Next, on the red Back, keeps the card open at ${size.join('x')}`,
+    run: async (t) => {
+      // A child's finger drifts a few px between two quick taps. The first
+      // lands near the top of green Next; Back appears there, reaching higher.
+      // The second tap, 6 px higher, is on Back but outside where Next was.
+      const page = await openPage(t, { size, touch: true, motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      const b = await page.locator('#tourBtn').boundingBox();
+      const x = b.x + b.width / 2, y = b.y + 3;
+      await page.touchscreen.tap(x, y);
+      await waitFor(page, () => window.App.state().card === 'orbiter');
+      const onBack = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return !!(e && e.closest('#backBtn')); }, [x, y - 6]);
+      assert(onBack, 'the test expects red Back under the second tap; the buttons have moved, so recheck this test');
+      await page.waitForTimeout(250); // a quick second tap is the behaviour under test
+      await page.touchscreen.tap(x, y - 6);
+      await settle(page);
+      const s = await state(page);
+      if (!s.card) await t.shot('card-closed');
+      assert(s.card, `a second tap 6 px above the first, 250 ms later, closed the card (green Next was ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}x${Math.round(b.height)}; the tap at ${Math.round(x)},${Math.round(y - 6)} landed on red Back)`);
+    },
+  })),
+  {
+    name: 'a deliberate tap on Back 900 ms after Next, at the same spot, closes the card',
+    quick: true,
+    run: async (t) => {
+      // The guard against a double tap must not swallow a tap the child meant.
+      const page = await openPage(t, { size: PHONE, touch: true, motion: true });
+      await toShuttle(page);
+      const b = await page.locator('#tourBtn').boundingBox();
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + 4);
+      await waitFor(page, () => window.App.state().card === 'orbiter');
+      const onBack = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return !!(e && e.closest('#backBtn')); }, [b.x + b.width / 2, b.y + 4]);
+      assert(onBack, 'the test expects red Back where green Next was; the buttons have moved, so recheck this test');
+      await page.waitForTimeout(900); // longer than the flurry gap, on purpose
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + 4);
+      await settle(page);
+      assert((await state(page)).card === null, 'a tap on Back 900 ms later was swallowed: card ' + (await state(page)).card);
+    },
+  },
+  {
+    name: 'two quick taps on Next inside a card step the tour once',
+    todo: 'judgement call for the builder: taps on the same button are not held to the 800 ms flurry rule (keys are), so a double tap on Next skips a card',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await page.click('#tourBtn');
+      await page.waitForTimeout(900); // clear of the first tap's flurry
+      const b = await page.locator('#nextBtn').boundingBox();
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await page.waitForTimeout(250); // a quick second tap is the behaviour under test
+      await page.touchscreen.tap(b.x + b.width / 2 + 3, b.y + b.height / 2);
+      await settle(page);
+      const c = (await state(page)).card;
+      assert(c === 'tank', 'a double tap on Next went from the orbiter to ' + c);
+    },
+  },
   {
     name: 'zoomed right in or right out, Next shows the whole shuttle again',
     run: async (t) => {

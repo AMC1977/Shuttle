@@ -1,6 +1,6 @@
 // The page still works when things are missing.
 import { createRequire } from 'node:module';
-import { openPage, toShuttle, state, waitFor, assert, settle, layoutProblems, framingProblems, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, waitFor, assert, settle, layoutProblems, framingProblems, atRest, viewCheck, PHONE, LAPTOP } from './lib/helpers.mjs';
 
 const NO_WEBGL = () => {
   const get = HTMLCanvasElement.prototype.getContext;
@@ -306,6 +306,28 @@ export default [
       assert((await state(page)).card === 'tank', 'the tank card is open again: ' + (await state(page)).card);
       const problems = await layoutProblems(page);
       assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'a lost 3D picture with a card open comes back looking at that card\'s part',
+    run: async (t) => {
+      // The card comes back after the reload; the camera should show its part
+      // from the part's own view, as the tour does, not the opening view.
+      const page = await openPage(t, { size: PHONE, motion: true });
+      await toShuttle(page);
+      await page.evaluate(() => window.App.openPart('tank'));
+      await atRest(page);
+      await Promise.all([
+        page.waitForNavigation({ timeout: 15000 }),
+        page.evaluate(() => window.App.three.renderer.getContext().getExtension('WEBGL_lose_context').loseContext()),
+      ]);
+      await waitFor(page, () => window.App && window.App.state().screen === 'viewer' && window.App.state().model === 'nasa');
+      await atRest(page);
+      await settle(page);
+      const v = await viewCheck(page);
+      if (v.angle > 8) await t.shot('after-reload');
+      assert(v.card === 'tank', 'the tank card is open again: ' + v.card);
+      assert(v.angle <= 8, `after the reload the tank is seen from ${v.angle.toFixed(0)} degrees away from its own view`);
     },
   },
   {
