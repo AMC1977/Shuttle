@@ -1,5 +1,5 @@
 // Dots and names on the model. Every dot, and every name, opens the right card.
-import { openPage, toShuttle, state, assert, settle, atRest, PHONE, LAPTOP, SIZES, tap } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, atRest, PHONE, LAPTOP, SIZES, tap, noFlurry } from './lib/helpers.mjs';
 
 async function dotFor(page, id) {
   await page.evaluate((id) => { window.App.openPart(id); window.App.closeCard(); }, id);
@@ -32,6 +32,7 @@ function namesWithCard(size) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
+    await noFlurry(page); // checks layout, not taps
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const problems = [];
     for (let i = 0; i < ids.length; i++) {
@@ -83,6 +84,7 @@ function namesOwnTheirDots(size) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
+    await noFlurry(page); // checks layout, not taps
     const problems = [];
     let shot = false;
     const note = async (what) => {
@@ -110,6 +112,7 @@ function clearMargin(size) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
+    await noFlurry(page); // checks layout, not taps
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const problems = [];
     for (let i = 0; i < ids.length; i++) {

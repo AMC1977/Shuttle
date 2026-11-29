@@ -44,6 +44,8 @@ export async function toShuttle(page, { press = false } = {}) {
     if (press) await page.keyboard.press('Space'); else await page.click('#startBtn');
   }
   await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode !== 'loading', null, 45000);
+  // Taps on the shuttle count once it has been on screen a moment (800 ms).
+  await waitFor(page, () => !window.App.has3d() || (window.App.st.viewerShownAt && performance.now() - window.App.st.viewerShownAt > 850), null, 10000);
   await settle(page);
 }
 
@@ -161,10 +163,19 @@ export function viewCheck(page) {
 // tap within 800 ms of the last one on the same button, or within a finger's
 // width of it, is ignored by the page. This waits out the rule first.
 const lastTapAt = new WeakMap();
+const noPause = new WeakSet();
 export async function tap(page, target) {
-  const wait = 850 - (Date.now() - (lastTapAt.get(page) || 0));
+  const wait = noPause.has(page) ? 0 : 850 - (Date.now() - (lastTapAt.get(page) || 0));
   if (wait > 0) await page.waitForTimeout(wait);
   if (typeof target === 'string') await page.click(target);
   else await page.mouse.click(target[0], target[1]);
   lastTapAt.set(page, Date.now());
+}
+
+// For tests that walk the tour to check layout or framing, not taps: switch
+// the page's flurry rule off (App.CFG.flurryGap = 0) so tap() needn't pause.
+// Never use this in a test about taps or keys.
+export async function noFlurry(page) {
+  await page.evaluate(() => { window.App.CFG.flurryGap = 0; });
+  noPause.add(page);
 }

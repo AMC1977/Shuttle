@@ -296,6 +296,7 @@
 
   function enterViewer() {
     if (state.screen === 'viewer') return;
+    state.viewerShownAt = 0; // set when the first frame is on screen
     show('viewer');
     updateNotice();
     requestRender();
@@ -529,7 +530,9 @@
         });
       });
     });
-    // A swing of the old model can't finish on the new one.
+    // A swing of the old model can't finish on the new one. Note whether a
+    // swing or a tour turn was under way, to finish it on the new model.
+    var wasTurning = !!turn || !!(anim && anim.view);
     if (turn) { turn = null; three.turning = false; }
     anim = null;
     var swap = three.meshes.length > 0; // the real shuttle replacing the simple one
@@ -550,10 +553,14 @@
     updateNotice();
     applyView(!swap);
     if (App.Labels) App.Labels.reset();
-    // A card open (the swap landed mid-swing, or the page came back after a
-    // lost 3D picture): show that part from its own view, framed for this pose.
+    // A card open and the camera was on its way to it (the swap landed
+    // mid-swing), or the page came back after a lost 3D picture: show that
+    // part from its own view, framed for this pose. Never take the camera
+    // from a child's hand, and leave alone a view they turned to themselves.
     var open = state.card && partById(state.card);
-    if (open) turnTo(open.view);
+    var resumed = state.resumeTurn;
+    state.resumeTurn = false;
+    if (open && (wasTurning || resumed) && !three.dragging && !three.pointers.size) turnTo(open.view);
   }
 
   /* When the space left over is tall, the stack stands up, nose to the sky,
@@ -798,10 +805,13 @@
     // orbit pivot, which an unslid view puts at the screen's middle).
     // Zoomed in, parts of the model are right by the camera and their
     // projection blows up, so measure at the fitting distance and scale.
-    var m = zoom >= 1 ? measure(dir, d, pts) : null, k = 1;
-    if (!m) { m = measure(dir, hi, pts); k = 1 / zoom; }
+    var m = zoom >= 1 ? measure(dir, d, pts) : null, scale = 1;
+    if (!m) { m = measure(dir, hi, pts); scale = 1 / zoom; }
+    // Nothing measurable: put the model's middle in the middle of the space left over.
+    plan.dx = free.x + free.w / 2 - W / 2;
+    plan.dy = free.y + free.h / 2 - H / 2;
     if (m) {
-      var ox = ((m.x0 + m.x1) / 2 - W / 2) * k, oy = ((m.y0 + m.y1) / 2 - H / 2) * k;
+      var ox = ((m.x0 + m.x1) / 2 - W / 2) * scale, oy = ((m.y0 + m.y1) / 2 - H / 2) * scale;
       var px = free.x + free.w / 2 - ox, py = free.y + free.h / 2 - oy;
       // Keep the model's middle well inside the space left over, whatever happens.
       px = Math.max(free.x + free.w * 0.1, Math.min(free.x + free.w * 0.9, px));
@@ -948,6 +958,7 @@
     if (dirty || moved) {
       dirty = false;
       three.renderer.render(three.scene, three.camera);
+      if (!state.viewerShownAt) state.viewerShownAt = performance.now();
       if (App.Labels) App.Labels.update(false);
     }
   }
@@ -971,10 +982,14 @@
       if (!down) return;
       var d = Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y);
       var quick = Date.now() - down.t < 700;
+      var start = down; // where the finger landed
       down = null;
       if (d < 12 && quick && App.Labels) {
         // Dots and names follow the same flurry rule as the big buttons.
-        if (tapCounts('shuttle', e.clientX, e.clientY, e.timeStamp)) App.Labels.tapAt(e.clientX, e.clientY);
+        // The first moment after the shuttle appears, a tap is still part of
+        // the flurry that got here (a child mashing Start): note it, don't act.
+        var settling = !state.viewerShownAt || e.timeStamp - state.viewerShownAt < CFG.flurryGap;
+        if (tapCounts('shuttle', start.x, start.y, e.timeStamp) && !settling) App.Labels.tapAt(e.clientX, e.clientY);
       }
     });
   }
@@ -1112,10 +1127,16 @@
   App.back = function () { if (state.screen === 'viewer') closeCard(); };
   App.read = function () { if (state.screen === 'viewer') readCard(); };
 
-  $('startBtn').addEventListener('click', start);
-  $('skipBtn').addEventListener('click', function () { App.skipFilm(); });
+  $('startBtn').addEventListener('click', guarded('startBtn', start));
+  $('skipBtn').addEventListener('click', guarded('skipBtn', function () { App.skipFilm(); }));
   // A second tap on Start lands here; give the welcome sign a moment first.
-  $('welcome').addEventListener('click', function () { if (Date.now() - welcomeT0 >= 800) enterViewer(); });
+  // A tap on the welcome sign goes on to the shuttle. It follows the tap rule
+  // (so a flurry of taps from Start doesn't carry on onto a dot), and the sign
+  // gets a moment first even when it wasn't reached by a tap (after the film).
+  $('welcome').addEventListener('click', function (e) {
+    var p = tapPoint(e);
+    if (tapCounts('welcome', p.x, p.y, e.timeStamp) && Date.now() - welcomeT0 >= 800) enterViewer();
+  });
   /* Taps follow the flurry rule too (the parent's decision: taps count like keys).
      Within 800 ms of a tap (event timestamps), a tap on the same big button is
      ignored, and so is any tap within a finger's width (40 px) of the last one,
@@ -1125,21 +1146,35 @@
   var lastTap = null;
   // True if the tap should count. id is the button, or 'shuttle' for dots and names.
   function tapCounts(id, x, y, t) {
+    // A tap handled late (the page was busy) shows its result late, so the
+    // flurry runs on from when it was handled, not from when it was made.
+    var seen = Math.max(t, performance.now());
     if (lastTap && t - lastTap.t < CFG.flurryGap) {
       var near = Math.sqrt((x - lastTap.x) * (x - lastTap.x) + (y - lastTap.y) * (y - lastTap.y)) <= TAP_SPOT;
       if (near || (id === lastTap.id && id !== 'shuttle')) {
-        lastTap.t = t; lastTap.x = x; lastTap.y = y; // a flurry keeps going while the finger keeps tapping
+        lastTap.t = seen; lastTap.x = x; lastTap.y = y; // a flurry keeps going while the finger keeps tapping
         return false;
       }
     }
-    lastTap = { id: id, x: x, y: y, t: t };
+    lastTap = { id: id, x: x, y: y, t: seen };
     return true;
+  }
+  // Where the finger landed. A browser may move a touch's click a few px
+  // towards the nearest button, so use the pointerdown point when there is one.
+  var downPt = null;
+  document.addEventListener('pointerdown', function (e) { downPt = { x: e.clientX, y: e.clientY, t: e.timeStamp }; }, true);
+  function tapPoint(e) {
+    if (downPt && e.timeStamp - downPt.t >= 0 && e.timeStamp - downPt.t < 1000) return { x: downPt.x, y: downPt.y };
+    var x = e.clientX, y = e.clientY;
+    if (!x && !y && e.currentTarget && e.currentTarget.getBoundingClientRect) {
+      var r = e.currentTarget.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2;
+    }
+    return { x: x, y: y };
   }
   function guarded(id, fn) {
     return function (e) {
-      var x = e.clientX, y = e.clientY;
-      if (!x && !y) { var r = e.currentTarget.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2; }
-      if (tapCounts(id, x, y, e.timeStamp)) fn();
+      var p = tapPoint(e);
+      if (tapCounts(id, p.x, p.y, e.timeStamp)) fn();
     };
   }
   $('tourBtn').addEventListener('click', guarded('tourBtn', nextPart));
@@ -1218,7 +1253,7 @@
       loadEngine();
       show('viewer');
       updateNotice();
-      if (card && partById(card)) openPart(card); // the card that was open
+      if (card && partById(card)) { openPart(card); state.resumeTurn = true; } // the card that was open
     }
   });
 })();

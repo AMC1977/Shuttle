@@ -102,6 +102,8 @@ export default [
       assert(/on its way/.test(await page.textContent('#notice')), 'loading sign shown');
       // The simple shuttle is there straight away, with dots that work.
       await waitFor(page, () => window.App.has3d());
+      // Taps on the shuttle count once it has been on screen a moment.
+      await waitFor(page, () => window.App.st.viewerShownAt && performance.now() - window.App.st.viewerShownAt > 850);
       await settle(page);
       assert((await state(page)).model === 'simple', 'the simple shuttle shows while the real one comes');
       const size = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById('notice')).fontSize));

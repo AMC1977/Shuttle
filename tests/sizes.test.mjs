@@ -1,12 +1,13 @@
 // Nothing overlaps at any of the six sizes: names, dots, the card, the
 // buttons, the header and the credit line. Checked with no card, with every
 // card in the tour, and with a card folded away.
-import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE, tap } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE, tap, noFlurry } from './lib/helpers.mjs';
 
 function atSize(size) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
+    await noFlurry(page); // checks layout, not taps
     const problems = [];
     const note = async (what) => { for (const p of await layoutProblems(page)) problems.push(`${what}: ${p}`); };
     await note('no card');
@@ -39,6 +40,7 @@ function framedAtSize(size) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
+    await noFlurry(page); // checks layout, not taps
     const problems = [];
     const note = async (what) => { await settle(page); problems.push(...await framingProblems(page, what + ': ')); };
     await note('no card');
@@ -65,6 +67,7 @@ function filledAtSize(size) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
+    await noFlurry(page); // checks layout, not taps
     const problems = [];
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     for (let i = 0; i < ids.length; i++) {
@@ -94,6 +97,7 @@ function steadyThroughTour(size) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
+    await noFlurry(page); // checks layout, not taps
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const seen = [];
     for (let i = 0; i < ids.length; i++) {
@@ -385,12 +389,29 @@ const motionTests = [
       await toShuttle(page);
       await atRest(page);
       await tap(page, '#tourBtn'); await atRest(page);
-      // A child taps again while the stack is still swinging.
-      await tap(page, '#backBtn');
+      await page.waitForTimeout(850); // clear of the flurry
+      // A child taps again while the stack is still swinging. Raw taps, each
+      // more than 40 px from the one before so the tap rule lets them through,
+      // and each sent while the swing is still running.
+      const box = async (sel) => page.locator(sel).boundingBox();
+      const turning = () => page.evaluate(() => !!window.App.three.turning);
+      const back = await box('#backBtn');
+      const backPt = [back.x + 8, back.y + 8];
+      await page.mouse.click(...backPt); // closes the card: the stack swings upright
       await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
-      await tap(page, '#tourBtn');
+      const tour = await box('#tourBtn');
+      const tourPt = [tour.x + tour.width - 8, tour.y + tour.height - 6];
+      assert(Math.hypot(tourPt[0] - backPt[0], tourPt[1] - backPt[1]) > 40, 'the two tap spots are more than 40 px apart');
+      assert(await turning(), 'still swinging when Next is tapped');
+      await page.mouse.click(...tourPt); // opens a card mid-swing: the swing turns back
+      assert((await state(page)).card === 'tank', 'Next mid-swing opened the next card: ' + (await state(page)).card);
       await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
-      await tap(page, '#backBtn');
+      const back2 = await box('#backBtn');
+      const back2Pt = [back2.x + 8, back2.y + 8];
+      assert(Math.hypot(back2Pt[0] - tourPt[0], back2Pt[1] - tourPt[1]) > 40, 'Back is more than 40 px from the Next tap');
+      assert(await turning(), 'still swinging when Back is tapped');
+      await page.mouse.click(...back2Pt);
+      assert((await state(page)).card === null, 'Back mid-swing closed the card');
       await atRest(page);
       await settle(page);
       const problems = (await framingProblems(page, 'after Back, Next, Back mid-swing: ')).concat(await layoutProblems(page));

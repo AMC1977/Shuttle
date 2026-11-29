@@ -320,4 +320,73 @@ export default [
       assert(spoken.length === 1 && /External Tank/.test(spoken[0]), 'Read to me 400 ms after Next read: ' + JSON.stringify(spoken));
     },
   },
+  {
+    name: 'two quick taps far apart on the same button count once',
+    run: async (t) => {
+      // Same button within 800 ms is ignored wherever on it the finger lands
+      // (the parent's decision), even more than 40 px from the first tap.
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await page.waitForTimeout(900);
+      const b = await page.locator('#nextBtn').boundingBox();
+      const a = [b.x + 6, b.y + b.height / 2], c = [b.x + b.width - 6, b.y + b.height / 2];
+      assert(c[0] - a[0] > 40, 'the two spots are more than 40 px apart: ' + (c[0] - a[0]));
+      await page.touchscreen.tap(...a);
+      await page.waitForTimeout(250);
+      await page.touchscreen.tap(...c);
+      await settle(page);
+      assert((await state(page)).card === 'tank', 'two quick taps on Next went to ' + (await state(page)).card);
+    },
+  },
+  {
+    name: 'a quick tap on a different button far away still counts',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await page.waitForTimeout(900);
+      const n = await page.locator('#nextBtn').boundingBox();
+      const f = await page.locator('#foldBtn').boundingBox();
+      const a = [n.x + n.width / 2, n.y + n.height / 2], c = [f.x + f.width / 2, f.y + f.height / 2];
+      await page.touchscreen.tap(...a);
+      await page.waitForTimeout(250);
+      // The card is now the tank; the fold button is far from the Next tap.
+      const f2 = await page.locator('#foldBtn').boundingBox();
+      const c2 = [f2.x + f2.width / 2, f2.y + f2.height / 2];
+      assert(Math.hypot(c2[0] - a[0], c2[1] - a[1]) > 40, 'fold is far from Next');
+      await page.touchscreen.tap(...c2);
+      await settle(page);
+      const s = await state(page);
+      assert(s.card === 'tank' && s.folded, 'the fold tap 250 ms after Next counted: ' + JSON.stringify(s));
+      void c;
+    },
+  },
+  {
+    name: 'a tap on the shuttle after a hand turn is not overridden by the real model arriving',
+    run: async (t) => {
+      // On a slow line the real model can arrive long after the child has
+      // turned the shuttle by hand with a card open. The camera stays theirs.
+      const page = await openPage(t, { size: PHONE, motion: true });
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+      await page.click('#startBtn');
+      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+      await atRest(page);
+      await tap(page, '#tourBtn');
+      await atRest(page);
+      const f = await page.evaluate(() => window.App.Layout.free);
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      await page.mouse.move(cx + 120, cy + 20, { steps: 8 }); await page.mouse.up();
+      await atRest(page, 10);
+      const dirBefore = await page.evaluate(() => { const th = window.App.three; return th.camera.position.clone().sub(th.controls.target).normalize().toArray(); });
+      release();
+      await page.waitForFunction(() => window.App.state().model === 'nasa', null, { timeout: 30000, polling: 50 });
+      await atRest(page);
+      const angle = await page.evaluate((b) => { const th = window.App.three; return th.camera.position.clone().sub(th.controls.target).normalize().angleTo(new THREE.Vector3(...b)) * 180 / Math.PI; }, dirBefore);
+      assert(angle < 3, `the real model arriving turned the camera ${angle.toFixed(0)} degrees away from where the child left it`);
+    },
+  },
 ];
