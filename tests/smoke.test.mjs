@@ -30,6 +30,37 @@ async function main(t, size) {
   assert(!page.errors.length, 'page errors: ' + page.errors.join(' | '));
 }
 
+// A child's finger drifts between two quick taps on the green button. Any
+// second tap within 36 px of the first, in any direction, 250 ms later, is
+// part of the same flurry: the card stays open (Back has appeared next to
+// where the finger was). 36 px, not 40: browsers nudge the click point a few
+// px towards the nearest button.
+function driftEveryWay(size) {
+  return async (t) => {
+    const page = await openPage(t, { size, touch: true, motion: true });
+    await toShuttle(page);
+    await atRest(page);
+    const problems = [];
+    for (const [way, ux, uy] of [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]]) {
+      for (const d of [12, 36]) {
+        await page.evaluate(() => window.App.closeCard());
+        await page.waitForTimeout(850); // clear of the last tap's flurry
+        const b = await page.locator('#tourBtn').boundingBox();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        await page.touchscreen.tap(x, y);
+        await waitFor(page, () => window.App.state().card !== null, null, 5000);
+        const first = (await state(page)).card;
+        await page.waitForTimeout(250); // a quick second tap is the behaviour under test
+        await page.touchscreen.tap(x + ux * d, y + uy * d);
+        await settle(page);
+        const second = (await state(page)).card;
+        if (second !== first) { problems.push(`${way} ${d} px: ${first} card became ${second}`); await t.shot(`drift-${way}-${d}`); }
+      }
+    }
+    assert(!problems.length, 'a drifting second tap changed the card: ' + problems.join('; '));
+  };
+}
+
 export default [
   { name: 'start, welcome, shuttle at 390x844', quick: true, run: (t) => main(t, PHONE) },
   { name: 'start, welcome, shuttle at 1280x800', run: (t) => main(t, LAPTOP) },
@@ -192,6 +223,101 @@ export default [
       await settle(page);
       problems = problems.concat(await framingProblems(page, 'after Next from zoomed out: '));
       assert(!problems.length, problems.join('; '));
+    },
+  },
+  { name: 'a second tap up to 36 px away in any direction keeps the card at 844x390', run: driftEveryWay([844, 390]) },
+  { name: 'a second tap up to 36 px away in any direction keeps the card at 360x640', run: driftEveryWay([360, 640]) },
+  ...[PHONE, [568, 320]].map((size) => ({
+    name: `tapping Start over and over at one spot ends on the shuttle with no card open at ${size.join('x')}`,
+    run: async (t) => {
+      // Only the first tap of a flurry counts (the parent's decision). A child
+      // keeps tapping where Start was: one tap shows the welcome sign, a later
+      // one goes on to the shuttle, and the taps after that, still in the same
+      // flurry, must not open whichever dot is under the finger.
+      const page = await openPage(t, { size, touch: true, motion: true, test: { welcomeMin: 2500 } });
+      const b = await page.locator('#startBtn').boundingBox();
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      const seen = [];
+      for (let i = 0; i < 14; i++) {
+        await page.touchscreen.tap(x + (i % 2) * 4, y);
+        const s = await state(page);
+        seen.push(s.screen + (s.card ? ':' + s.card : ''));
+        await page.waitForTimeout(300); // a flurry: taps 300 ms apart
+      }
+      await waitFor(page, () => window.App.state().screen === 'viewer');
+      await settle(page);
+      const s = await state(page);
+      if (s.card) await t.shot('card-opened');
+      assert(!s.card, `the mashing opened the ${s.card} card (screens seen: ${[...new Set(seen)].join(' > ')})`);
+    },
+  })),
+  {
+    name: 'after a long flurry of taps on Next, the next tap still counts',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await page.waitForTimeout(850); // clear of the first tap's flurry
+      const b = await page.locator('#nextBtn').boundingBox();
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      for (let i = 0; i < 20; i++) { await page.touchscreen.tap(x + ((i * 7) % 30) - 15, y + ((i * 5) % 20) - 10); await page.waitForTimeout(200); }
+      assert((await state(page)).card === 'tank', 'a 4 s flurry on Next stepped more than once: ' + (await state(page)).card);
+      await page.waitForTimeout(850); // the child stops, then taps once
+      await page.touchscreen.tap(x, y);
+      await settle(page);
+      assert((await state(page)).card === 'boosters', 'after the flurry a single tap on Next was swallowed: ' + (await state(page)).card);
+    },
+  },
+  {
+    name: 'after a pinch, Next and a tap on a dot still work',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true, motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const pinch = async (a, b) => {
+        await touch('touchStart', [[195, 400 - a], [195, 400 + a]]);
+        for (let i = 1; i <= 8; i++) { const s = a + (b - a) * i / 8; await touch('touchMove', [[195, 400 - s], [195, 400 + s]]); await page.waitForTimeout(16); }
+        await touch('touchEnd', [[195, 400 + b]]); // one finger lifts first
+        await touch('touchEnd', []);
+      };
+      await pinch(30, 90);
+      await atRest(page);
+      await tap(page, '#tourBtn');
+      await waitFor(page, () => window.App.state().card === 'orbiter', null, 5000);
+      await atRest(page);
+      await pinch(90, 40);
+      await atRest(page);
+      await page.waitForTimeout(850); // clear of the last tap's flurry
+      const d = await page.evaluate(() => window.App.Labels.visible.find((v) => v.id !== window.App.state().card) || null);
+      assert(d, 'a dot other than the open card shows after the pinch');
+      await page.touchscreen.tap(d.x, d.y);
+      await settle(page);
+      const c = (await state(page)).card;
+      if (c !== d.id) await t.shot('after-pinch');
+      assert(c === d.id, `after a pinch a tap on the ${d.id} dot gave ${c}`);
+    },
+  },
+  {
+    name: 'Next then a quick tap on Read to me reads the new card',
+    run: async (t) => {
+      // The guard must not swallow a different button the child clearly meant.
+      const page = await openPage(t, { size: PHONE, touch: true, motion: true, init: () => {
+        window.__spoken = [];
+        try { speechSynthesis.speak = function (u) { if (u.text.trim()) window.__spoken.push(u.text); }; } catch (e) {}
+      } });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await page.waitForTimeout(850);
+      const n = await page.locator('#nextBtn').boundingBox();
+      await page.touchscreen.tap(n.x + n.width / 2, n.y + n.height / 2);
+      await waitFor(page, () => window.App.state().card === 'tank', null, 5000);
+      await page.waitForTimeout(400);
+      const r = await page.locator('#readBtn').boundingBox();
+      await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
+      const spoken = await page.evaluate(() => window.__spoken);
+      assert(spoken.length === 1 && /External Tank/.test(spoken[0]), 'Read to me 400 ms after Next read: ' + JSON.stringify(spoken));
     },
   },
 ];

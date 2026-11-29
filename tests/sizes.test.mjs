@@ -216,6 +216,76 @@ const motionTests = [
     },
   },
   {
+    name: 'at 568x320 with motion on, the real shuttle arriving mid-swing still ends on that part\'s own view, with its name',
+    run: async (t) => {
+      // Sideways, the first card swings the stack. Hold the NASA model back
+      // until the swing has started, so it lands during the swing.
+      const page = await openPage(t, { size: [568, 320], motion: true });
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+      await page.click('#startBtn');
+      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+      await atRest(page);
+      await page.evaluate(() => {
+        // Note whether the stack was still swinging when the model arrived.
+        window.__swap = null;
+        (function watch() { const st = window.App.state(); if (st.model === 'nasa') { window.__swap = { turning: !!window.App.three.turning }; return; } requestAnimationFrame(watch); })();
+        window.App.openPart('engines');
+      });
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      release();
+      await page.waitForFunction(() => window.__swap, null, { timeout: 30000, polling: 50 });
+      const problems = await viewAfterSwing(page, 'model arrived during the swing');
+      const named = await page.evaluate(() => [...document.querySelectorAll('#labels .name')].some((e) => !e.hidden && e.dataset.part === 'engines'));
+      if (!named) problems.push('the Main engines name is not shown');
+      problems.push(...await layoutProblems(page));
+      if (problems.length) await t.shot('after-swap');
+      assert(!problems.length, problems.join('\n'));
+    },
+  },
+  ...[[390, 844], [768, 1024]].map((size) => ({
+    name: `at ${size.join('x')} pinched right in, then right out, the shuttle stays findable and Next frames it again`,
+    run: async (t) => {
+      // A child pinches as far as it goes each way, then lets go.
+      const page = await openPage(t, { size, motion: true, touch: true });
+      await toShuttle(page);
+      await atRest(page);
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const f = await page.evaluate(() => window.App.Layout.free);
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      const pinch = async (a, b) => {
+        await touch('touchStart', [[cx - a, cy], [cx + a, cy]]);
+        for (let i = 1; i <= 10; i++) { const s = a + (b - a) * i / 10; await touch('touchMove', [[cx - s, cy], [cx + s, cy]]); await page.waitForTimeout(16); }
+        await touch('touchEnd', [[cx + b, cy]]);
+        await touch('touchEnd', []);
+      };
+      const dist = () => page.evaluate(() => { const c = window.App.three.controls; return { d: c.object.position.distanceTo(c.target), min: c.minDistance, max: c.maxDistance }; });
+      const look = () => page.evaluate(() => {
+        const th = window.App.three, fr = window.App.Layout.free, mid = th.controls.target.clone().project(th.camera);
+        const x = (mid.x + 1) / 2 * innerWidth, y = (1 - mid.y) / 2 * innerHeight;
+        return { inside: x >= fr.x && x <= fr.x + fr.w && y >= fr.y && y <= fr.y + fr.h, x: Math.round(x), y: Math.round(y), dots: window.App.Labels.visible.length };
+      });
+      const problems = [];
+      let d;
+      for (let i = 0; i < 25 && (d = await dist()).d > d.min + 0.5; i++) await pinch(20, 120);
+      await atRest(page, 10); await settle(page);
+      let r = await look();
+      if (!r.inside || r.dots < 2) { problems.push(`pinched in: middle at ${r.x},${r.y} (in the space: ${r.inside}), ${r.dots} dots`); await t.shot('pinched-in'); }
+      for (let i = 0; i < 25 && (d = await dist()).d < d.max - 0.5; i++) await pinch(120, 20);
+      await atRest(page, 10); await settle(page);
+      r = await look();
+      if (!r.inside || r.dots < 2) { problems.push(`pinched out: middle at ${r.x},${r.y} (in the space: ${r.inside}), ${r.dots} dots`); await t.shot('pinched-out'); }
+      for (let i = 0; i < 25 && (d = await dist()).d > d.min + 0.5; i++) await pinch(20, 120);
+      await atRest(page);
+      await tap(page, '#tourBtn');
+      await atRest(page); await settle(page);
+      problems.push(...await framingProblems(page, 'Next after pinching right in: '));
+      assert(!problems.length, problems.join('; '));
+    },
+  })),
+  {
     name: 'at 320x568 with motion on, the real shuttle arriving mid-swing still ends on that part\'s own view',
     run: async (t) => {
       // On a slow line the drawn 3D shuttle shows first. The child opens a

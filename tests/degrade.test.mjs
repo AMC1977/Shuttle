@@ -344,4 +344,32 @@ export default [
       assert(!problems.length, problems.join('; '));
     },
   },
+  ...[[320, 568], [1280, 800]].map((size) => ({
+    name: `a lost 3D picture with a card open comes back on that part's view, framed, with its dot and name, at ${size.join('x')}`,
+    run: async (t) => {
+      const page = await openPage(t, { size, motion: true });
+      await toShuttle(page);
+      await page.evaluate(() => window.App.openPart('engines'));
+      await atRest(page);
+      await Promise.all([
+        page.waitForNavigation({ timeout: 15000 }),
+        page.evaluate(() => window.App.three.renderer.getContext().getExtension('WEBGL_lose_context').loseContext()),
+      ]);
+      await waitFor(page, () => window.App && window.App.state().screen === 'viewer' && window.App.state().model === 'nasa');
+      await atRest(page);
+      await settle(page);
+      const v = await viewCheck(page);
+      const shown = await page.evaluate(() => ({
+        dot: [...document.querySelectorAll('#labels .dot')].some((e) => !e.hidden && e.dataset.part === 'engines'),
+        name: [...document.querySelectorAll('#labels .name')].some((e) => !e.hidden && e.dataset.part === 'engines'),
+      }));
+      const problems = (await framingProblems(page)).concat(await layoutProblems(page));
+      if (v.card !== 'engines') problems.push('the card after the reload is ' + v.card);
+      if (v.angle > 8) problems.push(`seen from ${v.angle.toFixed(0)} degrees away from its own view`);
+      if (!shown.dot) problems.push('its dot is not shown');
+      if (!shown.name) problems.push('its name is not shown');
+      if (problems.length) await t.shot('after-reload');
+      assert(!problems.length, problems.join('; '));
+    },
+  })),
 ];
