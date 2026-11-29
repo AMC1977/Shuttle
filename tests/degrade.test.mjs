@@ -126,7 +126,6 @@ export default [
       await page.click('#startBtn');
       await page.click('#skipBtn');
       assert((await state(page)).screen === 'welcome', 'skipped');
-      assert(!page.server.requests.some((p) => p.startsWith('models/') || p.startsWith('lib/')) || true, '');
     },
   },
   {
