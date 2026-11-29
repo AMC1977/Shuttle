@@ -88,7 +88,69 @@ function filledAtSize(size) {
   };
 }
 
+// Stepping through the tour, the stack keeps the same way up: it should not
+// turn on its side and back again from one card to the next.
+function steadyThroughTour(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    const seen = [];
+    for (let i = 0; i < ids.length; i++) {
+      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await settle(page);
+      const s = await page.evaluate(() => ({ up: window.App.three.upright, layout: window.App.Layout.current }));
+      seen.push(`${ids[i]} ${s.up ? 'upright' : 'lying'} (${s.layout})`);
+      if (i && (seen[i].includes('upright') !== seen[i - 1].includes('upright'))) await t.shot(`turned-at-${ids[i]}`);
+    }
+    const turns = seen.filter((x, i) => i && x.includes('upright') !== seen[i - 1].includes('upright')).length;
+    assert(!turns, `the stack turned over ${turns} times during the tour: ` + seen.join(', '));
+  };
+}
+
+// Turning the shuttle by hand may move it a little, but it should not wander
+// far from the middle of the space left over, or mostly leave it.
+function handTurn(size, card) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    if (card) { await page.click('#tourBtn'); await page.click('#nextBtn'); }
+    const f0 = await modelFrame(page);
+    const cx = f0.free.x + f0.free.w / 2, cy = f0.free.y + f0.free.h / 2;
+    const problems = [];
+    for (const [dx, dy] of [[120, 0], [-200, 40], [150, 150]]) {
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      await page.mouse.move(cx + dx, cy + dy, { steps: 10 }); await page.mouse.up();
+      // Wait until the turn has coasted to a stop (the camera stays put for a few frames).
+      await page.waitForFunction(() => {
+        const p = window.App.three.camera.position, w = window.__still || (window.__still = { p: p.clone(), n: 0 });
+        w.n = p.distanceTo(w.p) < 0.02 ? w.n + 1 : 0; w.p.copy(p);
+        return w.n >= 4;
+      }, null, { timeout: 10000, polling: 'raf' });
+      await page.evaluate(() => { window.__still = null; });
+      await settle(page);
+      const { free, model } = await modelFrame(page);
+      const off = Math.hypot(model.x + model.w / 2 - cx, model.y + model.h / 2 - cy) / Math.min(free.w, free.h);
+      const ix = Math.max(0, Math.min(model.x + model.w, free.x + free.w) - Math.max(model.x, free.x));
+      const iy = Math.max(0, Math.min(model.y + model.h, free.y + free.h) - Math.max(model.y, free.y));
+      const inside = (ix * iy) / (model.w * model.h);
+      if (off > 0.3) problems.push(`after a drag of ${dx},${dy} the middle is ${(off * 100).toFixed(0)}% of the space away`);
+      if (inside < 0.5) problems.push(`after a drag of ${dx},${dy} only ${(inside * 100).toFixed(0)}% of the shuttle is in the space`);
+    }
+    if (problems.length) await t.shot('drifted');
+    assert(!problems.length, problems.join('\n'));
+  };
+}
+
 export default [
+  ...SIZES.map((size) => ({
+    name: `the stack keeps the same way up through the tour at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: steadyThroughTour(size),
+  })),
+  { name: 'turning by hand keeps the shuttle near the middle at 390x844', run: handTurn(PHONE, false) },
+  { name: 'turning by hand with a card open keeps the shuttle near the middle at 1280x800', run: handTurn([1280, 800], true) },
+  { name: 'turning by hand with a card open keeps the shuttle near the middle at 320x568', run: handTurn([320, 568], true) },
   ...SIZES.map((size) => ({
     name: `every part's view fills and centres the space left over at ${size.join('x')}`,
     quick: size[0] === 390,

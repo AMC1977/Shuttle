@@ -202,4 +202,23 @@ export default [
       assert(lit / n > 0.02, 'the middle of the screen is blank while loading (lit ' + (lit / n).toFixed(3) + ')');
     },
   },
+  {
+    name: 'while three.js is on its way the drawn shuttle shows and Next still works',
+    run: async (t) => {
+      const page = await openPage(t, { size: [568, 320], rules: { 'lib/three.min.js': 'slow:6000' }, test: { welcomeMax: 600 } });
+      await page.click('#startBtn');
+      await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode === 'loading');
+      assert(await page.isVisible('#loading'), 'the drawn shuttle shows');
+      const box = await page.locator('#loading svg').boundingBox();
+      assert(box && box.height >= 100, 'the drawn shuttle is big enough to see: ' + JSON.stringify(box));
+      const problems = await layoutProblems(page);
+      await t.shot('drawn');
+      assert(!problems.length, problems.join('; '));
+      await page.click('#tourBtn');
+      assert((await state(page)).card === 'orbiter', 'Next opens the first card while loading');
+      await page.click('#backBtn');
+      await waitFor(page, () => window.App.state().model === 'nasa');
+      assert(await page.isHidden('#loading'), 'the drawn shuttle goes');
+    },
+  },
 ];

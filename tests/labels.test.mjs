@@ -1,5 +1,5 @@
 // Dots and names on the model. Every dot, and every name, opens the right card.
-import { openPage, toShuttle, state, assert, settle, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, PHONE, LAPTOP, SIZES } from './lib/helpers.mjs';
 
 async function dotFor(page, id) {
   await page.evaluate((id) => { window.App.openPart(id); window.App.closeCard(); }, id);
@@ -51,7 +51,65 @@ function namesWithCard(size) {
   };
 }
 
+// Each name must clearly belong to its own dot: it covers no part of another
+// part's dot, and no other dot is nearer to it than its own. (A name a few
+// pixels from someone else's dot reads as that dot's name.)
+function nameOwnerProblems(page) {
+  return page.evaluate(() => {
+    const out = [];
+    const dots = [...document.querySelectorAll('#labels .dot')].filter((e) => !e.hidden).map((e) => {
+      const b = e.getBoundingClientRect(); return { id: e.dataset.part, x: b.left + b.width / 2, y: b.top + b.height / 2, r: b.width / 2 };
+    });
+    const names = [...document.querySelectorAll('#labels .name')].filter((e) => !e.hidden).map((e) => {
+      const b = e.getBoundingClientRect(); return { id: e.dataset.part, x: b.left, y: b.top, w: b.width, h: b.height };
+    });
+    const dist = (d, n) => Math.hypot(Math.max(n.x - d.x, 0, d.x - (n.x + n.w)), Math.max(n.y - d.y, 0, d.y - (n.y + n.h)));
+    for (const n of names) {
+      const own = dots.find((d) => d.id === n.id);
+      if (!own) { out.push(`name ${n.id} has no dot`); continue; }
+      const dOwn = dist(own, n);
+      for (const d of dots) {
+        if (d.id === n.id) continue;
+        const dd = dist(d, n);
+        if (dd < d.r - 1) out.push(`name ${n.id} covers ${Math.round(d.r - dd)} px of the ${d.id} dot`);
+        else if (dd < dOwn) out.push(`name ${n.id} is nearer the ${d.id} dot (${Math.round(dd)} px) than its own (${Math.round(dOwn)} px)`);
+      }
+    }
+    return out;
+  });
+}
+
+function namesOwnTheirDots(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const problems = [];
+    let shot = false;
+    const note = async (what) => {
+      await settle(page);
+      const p = await nameOwnerProblems(page);
+      if (p.length && !shot) { shot = true; await t.shot(what); }
+      for (const x of p) problems.push(`${what}: ${x}`);
+    };
+    await note('no card');
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    for (let i = 0; i < ids.length; i++) {
+      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await note(ids[i]);
+    }
+    await page.click('#foldBtn'); await note('folded');
+    await page.click('#foldBtn'); await note('unfolded');
+    await page.click('#backBtn'); await note('after back');
+    assert(!problems.length, problems.slice(0, 8).join('\n') + (problems.length > 8 ? `\n...and ${problems.length - 8} more` : ''));
+  };
+}
+
 export default [
+  ...SIZES.map((size) => ({
+    name: `every name clearly belongs to its own dot at ${size.join('x')}`,
+    quick: size[0] === 390,
+    run: namesOwnTheirDots(size),
+  })),
   { name: 'with a card open its name shows, and no dot is left without a name, at 390x844', quick: true, run: namesWithCard(PHONE) },
   { name: 'with a card open its name shows, and no dot is left without a name, at 1280x800', run: namesWithCard(LAPTOP) },
   { name: 'with a card open its name shows, and no dot is left without a name, at 568x320', run: namesWithCard([568, 320]) },
