@@ -1,6 +1,6 @@
 // The main path: Start, welcome sign, then the 3D shuttle.
 import { createRequire } from 'node:module';
-import { openPage, toShuttle, state, waitFor, assert, settle, litFraction, layoutProblems, framingProblems, atRest, SIZES, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, waitFor, assert, settle, litFraction, layoutProblems, framingProblems, atRest, SIZES, PHONE, LAPTOP, tap } from './lib/helpers.mjs';
 const sharp = createRequire(import.meta.url)('sharp');
 
 async function main(t, size) {
@@ -144,11 +144,10 @@ export default [
   },
   {
     name: 'two quick taps on Next inside a card step the tour once',
-    todo: 'judgement call for the builder: taps on the same button are not held to the 800 ms flurry rule (keys are), so a double tap on Next skips a card',
     run: async (t) => {
       const page = await openPage(t, { size: PHONE, touch: true });
       await toShuttle(page);
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       await page.waitForTimeout(900); // clear of the first tap's flurry
       const b = await page.locator('#nextBtn').boundingBox();
       await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
@@ -175,10 +174,10 @@ export default [
       d = await dist();
       assert(d.d >= d.min - 0.01, 'zoomed in past the limit: ' + JSON.stringify(d));
       await t.shot('zoomed-in');
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       await settle(page);
       let problems = await framingProblems(page, 'after Next from zoomed in: ');
-      await page.click('#backBtn');
+      await tap(page, '#backBtn');
       // Scroll over empty sky at the edge: a name under the pointer swallows the wheel (see labels).
       await page.mouse.move(20, 700);
       // Keep scrolling out until the limit stops it.
@@ -189,7 +188,7 @@ export default [
       const sharp = createRequire(import.meta.url)('sharp');
       const lit = await litFraction(page, sharp);
       assert(lit > 0.01, 'zoomed right out, the shuttle is still there to see (lit ' + lit.toFixed(3) + ')');
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       await settle(page);
       problems = problems.concat(await framingProblems(page, 'after Next from zoomed out: '));
       assert(!problems.length, problems.join('; '));

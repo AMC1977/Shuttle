@@ -1,5 +1,5 @@
 // Dots and names on the model. Every dot, and every name, opens the right card.
-import { openPage, toShuttle, state, assert, settle, atRest, PHONE, LAPTOP, SIZES } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, atRest, PHONE, LAPTOP, SIZES, tap } from './lib/helpers.mjs';
 
 async function dotFor(page, id) {
   await page.evaluate((id) => { window.App.openPart(id); window.App.closeCard(); }, id);
@@ -17,7 +17,7 @@ function everyDot(size) {
       const d = await dotFor(page, id);
       if (!d) { missing.push(id); continue; }
       // A tap a little off the dot ("near") still counts.
-      await page.mouse.click(d.x + 7, d.y + 5);
+      await tap(page, [d.x + 7, d.y + 5]);
       const card = (await state(page)).card;
       if (card !== id) { await t.shot('wrong-' + id); throw new Error(`tap near the ${id} dot opened ${card}`); }
       await page.evaluate(() => window.App.closeCard());
@@ -35,7 +35,7 @@ function namesWithCard(size) {
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const problems = [];
     for (let i = 0; i < ids.length; i++) {
-      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
       await settle(page);
       const r = await page.evaluate(() => {
         const vis = (sel) => [...document.querySelectorAll(sel)].filter((e) => !e.hidden).map((e) => e.dataset.part);
@@ -94,12 +94,12 @@ function namesOwnTheirDots(size) {
     await note('no card');
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     for (let i = 0; i < ids.length; i++) {
-      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
       await note(ids[i]);
     }
-    await page.click('#foldBtn'); await note('folded');
-    await page.click('#foldBtn'); await note('unfolded');
-    await page.click('#backBtn'); await note('after back');
+    await tap(page, '#foldBtn'); await note('folded');
+    await tap(page, '#foldBtn'); await note('unfolded');
+    await tap(page, '#backBtn'); await note('after back');
     assert(!problems.length, problems.slice(0, 8).join('\n') + (problems.length > 8 ? `\n...and ${problems.length - 8} more` : ''));
   };
 }
@@ -113,7 +113,7 @@ function clearMargin(size) {
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const problems = [];
     for (let i = 0; i < ids.length; i++) {
-      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
       await settle(page);
       const p = await page.evaluate(() => {
         const dots = [...document.querySelectorAll('#labels .dot')].filter((e) => !e.hidden).map((e) => { const b = e.getBoundingClientRect(); return { id: e.dataset.part, x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
@@ -129,6 +129,11 @@ function clearMargin(size) {
       problems.push(...p.map((x) => `${ids[i]}: ${x}`));
       if (ids[i] === 'tiles') await t.shot('tiles');
     }
+    // While the layout search fills the card with every card's words, screen
+    // readers mustn't hear them: aria-live is off until the next frame.
+    const during = await page.evaluate(() => { window.App.Layout.update(true); return document.getElementById('card').getAttribute('aria-live'); });
+    assert(during === 'off', 'aria-live during the layout search is ' + during);
+    await settle(page);
     const live = await page.getAttribute('#card', 'aria-live');
     assert(live === 'polite', 'the card reads out changes again after the layout search (aria-live ' + live + ')');
     assert(!problems.length, problems.join('\n'));
@@ -174,7 +179,7 @@ export default [
     run: async (t) => {
       const page = await openPage(t, { size: LAPTOP });
       await toShuttle(page);
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       await settle(page);
       const looks = await page.$$eval('#labels .name:not([hidden])', (els) => els.map((e) => {
         const cs = getComputedStyle(e);
@@ -208,7 +213,7 @@ export default [
         // Names let touches through to the shuttle; a tap on one is decided there.
         const nb = await page.locator(`#labels .name[data-part="${id}"]`).boundingBox();
         if (!nb) continue;
-        await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
+        await tap(page, [nb.x + nb.width / 2, nb.y + nb.height / 2]);
         assert((await state(page)).card === id, 'name ' + id + ' opened ' + (await state(page)).card);
         await page.evaluate(() => { window.App.closeCard(); window.App.three.camera.position.set(0, 0, 0); });
         await page.reload();

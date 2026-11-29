@@ -1,7 +1,7 @@
 // Nothing overlaps at any of the six sizes: names, dots, the card, the
 // buttons, the header and the credit line. Checked with no card, with every
 // card in the tour, and with a card folded away.
-import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE, tap } from './lib/helpers.mjs';
 
 function atSize(size) {
   return async (t) => {
@@ -13,19 +13,19 @@ function atSize(size) {
     await t.shot('no-card');
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     for (let i = 0; i < ids.length; i++) {
-      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
       await settle(page);
       assert((await state(page)).card === ids[i], 'tour step ' + i + ' is ' + ids[i]);
       await note(ids[i]);
       if (ids[i] === 'oms') await t.shot('card-oms');
     }
-    await page.click('#foldBtn');
+    await tap(page, '#foldBtn');
     await settle(page);
     assert((await state(page)).folded, 'card folds');
     await note('folded');
     await t.shot('folded');
-    await page.click('#foldBtn');
-    await page.click('#backBtn');
+    await tap(page, '#foldBtn');
+    await tap(page, '#backBtn');
     await settle(page);
     await note('after back');
     const layouts = await page.evaluate(() => window.App.Layout.cache);
@@ -44,15 +44,15 @@ function framedAtSize(size) {
     await note('no card');
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     for (let i = 0; i < ids.length; i++) {
-      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
       await note(ids[i]);
     }
-    await page.click('#foldBtn');
+    await tap(page, '#foldBtn');
     await note('folded');
-    await page.click('#foldBtn');
+    await tap(page, '#foldBtn');
     await note('unfolded');
     if (problems.length) await t.shot('unfolded');
-    await page.click('#backBtn');
+    await tap(page, '#backBtn');
     await note('after back');
     assert(!problems.length, problems.slice(0, 6).join('\n') + (problems.length > 6 ? `\n...and ${problems.length - 6} more` : ''));
   };
@@ -68,7 +68,7 @@ function filledAtSize(size) {
     const problems = [];
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     for (let i = 0; i < ids.length; i++) {
-      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
       await settle(page);
       const f = await modelFrame(page);
       const { free, model } = f;
@@ -97,7 +97,7 @@ function steadyThroughTour(size) {
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const seen = [];
     for (let i = 0; i < ids.length; i++) {
-      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await tap(page, i === 0 ? '#tourBtn' : '#nextBtn');
       await settle(page);
       const s = await page.evaluate(() => ({ up: window.App.three.upright, layout: window.App.Layout.current }));
       seen.push(`${ids[i]} ${s.up ? 'upright' : 'lying'} (${s.layout})`);
@@ -114,7 +114,7 @@ function handTurn(size, card) {
   return async (t) => {
     const page = await openPage(t, { size });
     await toShuttle(page);
-    if (card) { await page.click('#tourBtn'); await page.click('#nextBtn'); }
+    if (card) { await tap(page, '#tourBtn'); await tap(page, '#nextBtn'); }
     const f0 = await modelFrame(page);
     const cx = f0.free.x + f0.free.w / 2, cy = f0.free.y + f0.free.h / 2;
     const problems = [];
@@ -164,7 +164,57 @@ async function viewAfterSwing(page, what) {
   return out;
 }
 
+// Zoomed right in, the slide that centres the view stays sane: the model's
+// middle stays inside the space left over and some dots remain.
+function zoomedIn(size) {
+  return async (t) => {
+    const page = await openPage(t, { size, motion: true });
+    await toShuttle(page);
+    await atRest(page);
+    const f0 = await modelFrame(page);
+    await page.mouse.move(f0.free.x + f0.free.w / 2, f0.free.y + f0.free.h / 2);
+    const atLimit = () => page.evaluate(() => { const c = window.App.three.controls; return c.object.position.distanceTo(c.target) < c.minDistance + 0.5; });
+    for (let i = 0; i < 80 && !(await atLimit()); i++) { await page.mouse.wheel(0, -300); await settle(page); }
+    await atRest(page, 10);
+    await settle(page);
+    const r = await page.evaluate(() => {
+      const th = window.App.three, W = innerWidth, H = innerHeight, f = window.App.Layout.free;
+      const mid = th.controls.target.clone().project(th.camera);
+      const x = (mid.x + 1) / 2 * W, y = (1 - mid.y) / 2 * H;
+      return { x, y, f, dots: window.App.Labels.visible.length };
+    });
+    const problems = [];
+    if (r.x < r.f.x || r.x > r.f.x + r.f.w || r.y < r.f.y || r.y > r.f.y + r.f.h) problems.push(`the model's middle is at ${Math.round(r.x)},${Math.round(r.y)}, outside the space left over`);
+    if (r.dots < 2) problems.push(`only ${r.dots} dots on screen`);
+    if (problems.length) await t.shot('zoomed-in');
+    assert(!problems.length, problems.join('; '));
+  };
+}
+
 const motionTests = [
+  { name: 'at 390x844 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn(PHONE) },
+  { name: 'at 768x1024 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn([768, 1024]) },
+  {
+    name: 'turning the phone during a swing resizes the canvas straight away',
+    run: async (t) => {
+      const page = await openPage(t, { size: [320, 568], motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      await tap(page, '#tourBtn');
+      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+      await page.setViewportSize({ width: 568, height: 320 });
+      await page.waitForFunction(() => innerWidth === 568, null, { timeout: 5000 });
+      const r = await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => {
+        const c = window.App.three.renderer.domElement;
+        res({ w: c.clientWidth, h: c.clientHeight, moving: window.App.three.turning });
+      })));
+      assert(r.w === 568 && r.h === 320, `canvas ${r.w}x${r.h} a frame after the turn (still moving: ${r.moving})`);
+      await atRest(page);
+      await settle(page);
+      const problems = (await framingProblems(page)).concat(await layoutProblems(page));
+      assert(!problems.length, problems.join('; '));
+    },
+  },
   {
     name: 'at 320x568 with motion on, the real shuttle arriving mid-swing still ends on that part\'s own view',
     run: async (t) => {
@@ -245,13 +295,13 @@ const motionTests = [
       await toShuttle(page);
       await atRest(page);
       const problems = [];
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       problems.push(...await viewAfterSwing(page, 'first card'));
       if (problems.length) await t.shot('first-card');
-      await page.click('#nextBtn'); await atRest(page);
-      await page.click('#nextBtn'); await atRest(page);
-      await page.click('#backBtn'); await atRest(page);
-      await page.click('#tourBtn'); // the tour carries on at the engines, with a swing
+      await tap(page, '#nextBtn'); await atRest(page);
+      await tap(page, '#nextBtn'); await atRest(page);
+      await tap(page, '#backBtn'); await atRest(page);
+      await tap(page, '#tourBtn'); // the tour carries on at the engines, with a swing
       const again = await viewAfterSwing(page, 'card after Back');
       if (again.length) await t.shot('card-after-back');
       problems.push(...again);
@@ -264,13 +314,13 @@ const motionTests = [
       const page = await openPage(t, { size: [320, 568], motion: true });
       await toShuttle(page);
       await atRest(page);
-      await page.click('#tourBtn'); await atRest(page);
+      await tap(page, '#tourBtn'); await atRest(page);
       // A child taps again while the stack is still swinging.
-      await page.click('#backBtn');
+      await tap(page, '#backBtn');
       await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
-      await page.click('#backBtn');
+      await tap(page, '#backBtn');
       await atRest(page);
       await settle(page);
       const problems = (await framingProblems(page, 'after Back, Next, Back mid-swing: ')).concat(await layoutProblems(page));
@@ -315,16 +365,16 @@ export default [
       await toShuttle(page);
       assert(await page.evaluate(() => window.App.three.upright) === true, 'upright with no card');
       await page.evaluate(() => { window.__turnSeen = false; (function watch() { if (window.App.three.turning) window.__turnSeen = true; requestAnimationFrame(watch); })(); });
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       await page.waitForFunction(() => window.__turnSeen && !window.App.three.turning, null, { timeout: 10000 });
       assert(await page.evaluate(() => window.App.three.upright) === false, 'lying down above the card');
       await settle(page);
       let problems = await framingProblems(page, 'card open: ');
-      await page.click('#foldBtn'); await settle(page);
+      await tap(page, '#foldBtn'); await settle(page);
       assert(await page.evaluate(() => window.App.three.upright) === false, 'folding keeps the same way up');
-      await page.click('#foldBtn');
+      await tap(page, '#foldBtn');
       await page.evaluate(() => { window.__turnSeen = false; });
-      await page.click('#backBtn');
+      await tap(page, '#backBtn');
       await page.waitForFunction(() => window.__turnSeen && !window.App.three.turning, null, { timeout: 10000 });
       await settle(page);
       problems = problems.concat(await framingProblems(page, 'after back: '));
@@ -369,15 +419,15 @@ export default [
         for (const p of await layoutProblems(page)) problems.push(`${what}: ${p}`);
       };
       const turn = (w, h) => page.setViewportSize({ width: w, height: h });
-      await page.click('#tourBtn'); await page.click('#nextBtn');
+      await tap(page, '#tourBtn'); await tap(page, '#nextBtn');
       await note('portrait, tank card');
       await turn(844, 390); await note('sideways, tank card');
       await turn(390, 844); await note('portrait again');
-      await page.click('#foldBtn');
+      await tap(page, '#foldBtn');
       await turn(844, 390); await note('sideways, folded');
-      await page.click('#foldBtn'); await note('sideways, unfolded');
+      await tap(page, '#foldBtn'); await note('sideways, unfolded');
       if (problems.length) await t.shot('sideways-unfolded');
-      await page.click('#backBtn'); await note('sideways, after back');
+      await tap(page, '#backBtn'); await note('sideways, after back');
       assert(!problems.length, problems.slice(0, 6).join('\n') + (problems.length > 6 ? `\n...and ${problems.length - 6} more` : ''));
     },
   },

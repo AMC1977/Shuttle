@@ -56,7 +56,8 @@ async function attempt(test, n) {
     browser, page: null,
     cleanup: (fn) => cleanups.push(fn),
     shot: async (name, page = t.page) => {
-      const file = path.join(outDir, `${slug(test.full)}-${slug(name)}.png`);
+      // A retry keeps the first attempt's pictures: its own are marked "retry".
+      const file = path.join(outDir, `${slug(test.full)}-${slug(name)}${n > 1 ? '-retry' : ''}.png`);
       await page.screenshot({ path: file });
       shots.push(file);
       return file;
@@ -71,7 +72,7 @@ async function attempt(test, n) {
     ]);
   } catch (e) {
     error = e;
-    if (t.page) { try { await t.shot(`fail-${n}`); } catch {} }
+    if (t.page) { try { await t.shot('fail'); } catch {} }
   }
   for (const fn of cleanups.reverse()) { try { await fn(); } catch {} }
   return { error, shots };

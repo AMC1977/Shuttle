@@ -1,7 +1,7 @@
 // Keys: Space is green, Return is back, V or the Windows key reads the card.
 // Only the first press of a flurry counts (under 800 ms apart is ignored).
 // Ten seconds of mashing shows the red warning.
-import { openPage, toShuttle, state, waitFor, assert, settle, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, waitFor, assert, settle, PHONE, LAPTOP, tap } from './lib/helpers.mjs';
 
 const SPEECH_SPY = () => {
   window.__spoken = [];
@@ -81,7 +81,7 @@ export default [
       await pause(page, 900); await page.keyboard.press('Meta');
       spoken = await page.evaluate(() => window.__spoken);
       assert(spoken.length === 2, 'the Windows key reads the card');
-      await pause(page, 900); await page.click('#readBtn');
+      await pause(page, 900); await tap(page, '#readBtn');
       spoken = await page.evaluate(() => window.__spoken);
       assert(spoken.length === 3, 'the blue button reads the card');
       assert(await page.evaluate(() => getComputedStyle(document.getElementById('readBtn')).backgroundColor) === 'rgb(26, 98, 196)', 'read to me is blue');
@@ -117,8 +117,8 @@ export default [
     name: 'a Return flurry counts once, and Space on a focused button steps once',
     run: async (t) => {
       const page = await viewer(t);
-      await page.click('#tourBtn');
-      await page.click('#nextBtn'); // focus is now on the green button
+      await tap(page, '#tourBtn');
+      await tap(page, '#nextBtn'); // focus is now on the green button
       assert((await state(page)).card === 'tank', 'tour at the tank');
       await pause(page, 900);
       await page.keyboard.press('Space');
@@ -134,6 +134,24 @@ export default [
       await page.keyboard.press('Enter');
       assert((await state(page)).card === null, 'Return on the focused blue button is still back');
       assert(!page.errors.length, page.errors.join(' | '));
+    },
+  },
+  {
+    name: 'three quick taps on Read to me read the card once',
+    run: async (t) => {
+      // Taps follow the 800 ms flurry rule (the parent's decision), so a
+      // flurry of taps on the blue button starts the reading once.
+      const page = await openPage(t, { size: PHONE, init: SPEECH_SPY, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await pause(page, 900);
+      const b = await page.locator('#readBtn').boundingBox();
+      for (let i = 0; i < 3; i++) { await page.touchscreen.tap(b.x + b.width / 2 + i * 3, b.y + b.height / 2); await pause(page, 200); }
+      const spoken = await page.evaluate(() => window.__spoken.length);
+      assert(spoken === 1, 'three quick taps read the card ' + spoken + ' times');
+      await pause(page, 900);
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      assert(await page.evaluate(() => window.__spoken.length) === 2, 'a tap after a pause reads it again');
     },
   },
 ];

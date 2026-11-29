@@ -196,10 +196,16 @@
      once per size from the unfolded card with the least room, and kept for
      folding too. */
   // Screen readers shouldn't hear every card while the search tries them.
+  // Screen readers announce after the task ends, so stay "off" until the next frame.
+  var quietUntilFrame = false;
   function quiet(fn) {
-    var card = el('card'), live = card.getAttribute('aria-live');
+    var card = el('card');
     card.setAttribute('aria-live', 'off');
-    try { return fn(); } finally { card.setAttribute('aria-live', live || 'polite'); }
+    if (!quietUntilFrame) {
+      quietUntilFrame = true;
+      requestAnimationFrame(function () { quietUntilFrame = false; card.setAttribute('aria-live', 'polite'); });
+    }
+    return fn();
   }
 
   function checkAllCards(W, H) { return quiet(function () { return checkAllCardsLoud(W, H); }); }

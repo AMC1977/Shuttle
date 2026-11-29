@@ -155,3 +155,16 @@ export function viewCheck(page) {
     return { card: c, dir: dir.toArray(), want: want && want.toArray(), angle: want ? dir.angleTo(want) * 180 / Math.PI : null };
   });
 }
+
+// A tap on a button (selector) or a point ([x, y]) the way a child taps through
+// the tour: taps follow the 800 ms flurry rule (the parent's decision), so a
+// tap within 800 ms of the last one on the same button, or within a finger's
+// width of it, is ignored by the page. This waits out the rule first.
+const lastTapAt = new WeakMap();
+export async function tap(page, target) {
+  const wait = 850 - (Date.now() - (lastTapAt.get(page) || 0));
+  if (wait > 0) await page.waitForTimeout(wait);
+  if (typeof target === 'string') await page.click(target);
+  else await page.mouse.click(target[0], target[1]);
+  lastTapAt.set(page, Date.now());
+}

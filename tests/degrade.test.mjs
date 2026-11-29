@@ -1,6 +1,6 @@
 // The page still works when things are missing.
 import { createRequire } from 'node:module';
-import { openPage, toShuttle, state, waitFor, assert, settle, layoutProblems, framingProblems, atRest, viewCheck, PHONE, LAPTOP } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, waitFor, assert, settle, layoutProblems, framingProblems, atRest, viewCheck, PHONE, LAPTOP, tap } from './lib/helpers.mjs';
 
 const NO_WEBGL = () => {
   const get = HTMLCanvasElement.prototype.getContext;
@@ -8,13 +8,13 @@ const NO_WEBGL = () => {
 };
 
 async function cardsStillWork(page) {
-  await page.click('#tourBtn');
+  await tap(page, '#tourBtn');
   assert((await state(page)).card === 'orbiter', 'Next opens the first card');
-  await page.click('#nextBtn');
+  await tap(page, '#nextBtn');
   assert((await state(page)).card === 'tank', 'Next steps the tour');
   const problems = await layoutProblems(page);
   assert(!problems.length, problems.join('; '));
-  await page.click('#backBtn');
+  await tap(page, '#backBtn');
   assert((await state(page)).card === null, 'Back closes the card');
 }
 
@@ -109,10 +109,10 @@ export default [
       await t.shot('simple-while-loading');
       const dot = await page.evaluate(() => window.App.Labels.visible[0] || null);
       assert(dot, 'dots on the simple shuttle while loading');
-      await page.mouse.click(dot.x, dot.y);
+      await tap(page, [dot.x, dot.y]);
       assert((await state(page)).card === dot.id, 'a dot opens its card while loading');
-      await page.click('#backBtn');
-      await page.click('#tourBtn');
+      await tap(page, '#backBtn');
+      await tap(page, '#tourBtn');
       assert((await state(page)).card, 'cards work while loading');
       await waitFor(page, () => window.App.state().model === 'nasa');
       assert(await page.isHidden('#notice'), 'note goes when the shuttle arrives');
@@ -152,7 +152,7 @@ export default [
     run: async (t) => {
       const page = await openPage(t, { size: PHONE, init: () => { Object.defineProperty(window, 'speechSynthesis', { value: undefined }); } });
       await toShuttle(page);
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       assert(await page.isHidden('#readBtn'), 'read to me hidden');
       await page.waitForTimeout(900);
       await page.keyboard.press('v');
@@ -219,9 +219,9 @@ export default [
       const problems = await layoutProblems(page);
       await t.shot('drawn');
       assert(!problems.length, problems.join('; '));
-      await page.click('#tourBtn');
+      await tap(page, '#tourBtn');
       assert((await state(page)).card === 'orbiter', 'Next opens the first card while loading');
-      await page.click('#backBtn');
+      await tap(page, '#backBtn');
       await waitFor(page, () => window.App.state().model === 'nasa');
       assert(await page.isHidden('#loading'), 'the drawn shuttle goes');
     },
@@ -296,7 +296,7 @@ export default [
     run: async (t) => {
       const page = await openPage(t, { size: PHONE });
       await toShuttle(page);
-      await page.click('#tourBtn'); await page.click('#nextBtn');
+      await tap(page, '#tourBtn'); await tap(page, '#nextBtn');
       assert((await state(page)).card === 'tank', 'tank card open');
       await Promise.all([
         page.waitForNavigation({ timeout: 15000 }),
