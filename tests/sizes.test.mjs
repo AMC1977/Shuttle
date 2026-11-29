@@ -166,6 +166,36 @@ async function viewAfterSwing(page, what) {
 
 const motionTests = [
   {
+    name: 'with motion on, after a hand turn the shuttle glides back into the middle',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      const f0 = await modelFrame(page);
+      const cx = f0.free.x + f0.free.w / 2, cy = f0.free.y + f0.free.h / 2;
+      // Record the slide on every frame from the moment the finger lifts.
+      await page.evaluate(() => {
+        window.__slides = [];
+        (function rec() { const s = window.App.three.shift; window.__slides.push([s.dx, s.dy]); if (window.__slides.length < 400) requestAnimationFrame(rec); })();
+      });
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      await page.mouse.move(cx + 170, cy + 90, { steps: 12 }); await page.mouse.up();
+      await atRest(page, 10);
+      await settle(page);
+      const slides = await page.evaluate(() => window.__slides);
+      // Distinct in-between slides show it glided rather than jumped.
+      let steps = 0;
+      for (let i = 1; i < slides.length; i++) if (Math.hypot(slides[i][0] - slides[i - 1][0], slides[i][1] - slides[i - 1][1]) > 0.3) steps++;
+      const { free, model } = await modelFrame(page);
+      const off = Math.hypot(model.x + model.w / 2 - cx, model.y + model.h / 2 - cy) / Math.min(free.w, free.h);
+      const problems = await framingProblems(page, 'after the glide: ');
+      if (steps < 4) problems.push('the refit jumped instead of gliding (' + steps + ' moving frames)');
+      if (off > 0.06) problems.push('the middle is ' + (off * 100).toFixed(0) + '% of the space away after the glide');
+      if (problems.length) await t.shot('after-glide');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
     name: 'at 320x568 with motion on, a card that swings the stack still shows that part\'s own view',
     run: async (t) => {
       const page = await openPage(t, { size: [320, 568], motion: true });

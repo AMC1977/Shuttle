@@ -291,5 +291,35 @@ export default [
       await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().model === 'nasa', null, 45000);
     },
   },
+  {
+    name: 'a lost 3D picture with a card open comes back with the same card',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      await page.click('#tourBtn'); await page.click('#nextBtn');
+      assert((await state(page)).card === 'tank', 'tank card open');
+      await Promise.all([
+        page.waitForNavigation({ timeout: 15000 }),
+        page.evaluate(() => window.App.three.renderer.getContext().getExtension('WEBGL_lose_context').loseContext()),
+      ]);
+      await waitFor(page, () => window.App && window.App.state().screen === 'viewer' && window.App.state().model === 'nasa');
+      assert((await state(page)).card === 'tank', 'the tank card is open again: ' + (await state(page)).card);
+      const problems = await layoutProblems(page);
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
+    name: 'offline on a small sideways phone, the drawn shuttle fills the space beside the words',
+    run: async (t) => {
+      const page = await openPage(t, { size: [568, 320], rules: { 'lib/three.min.js': 'missing' } });
+      await toShuttle(page);
+      const free = await page.evaluate(() => window.App.Layout.free);
+      const art = await page.locator('#messageArt svg').boundingBox();
+      await t.shot('offline');
+      assert(art && art.height >= free.h * 0.6, `drawn shuttle ${art && Math.round(art.height)} px tall in a ${Math.round(free.h)} px space`);
+      assert(await page.getAttribute('#messageArt', 'aria-hidden') === 'true', 'the drawing is hidden from screen readers');
+      const problems = await layoutProblems(page);
+      assert(!problems.length, problems.join('; '));
+    },
+  },
 ];
-

@@ -108,10 +108,15 @@
 
   #message { position: fixed; z-index: 2; box-sizing: border-box; padding: 12px; text-align: center;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
-  #message p { margin: 0; font-size: 19px; line-height: 1.35; max-width: 30em; flex: none; }
-  #message .btn { flex: none; }
-  #messageArt { flex: 1 1 auto; min-height: 0; max-height: 260px; width: 100%; display: flex; justify-content: center; }
-  #messageArt svg { height: 100%; max-height: 260px; }
+  #message p { margin: 0; font-size: 19px; line-height: 1.35; max-width: 30em; }
+  .msg-words { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  #messageArt { flex: 1 1 auto; min-height: 0; max-height: 300px; width: 100%; display: flex; justify-content: center; }
+  #messageArt svg { height: 100%; max-height: 300px; }
+  /* In a wide, short space the drawn shuttle stands beside the words, full height. */
+  #message.wide { flex-direction: row; }
+  #message.wide #messageArt { width: 38%; height: 100%; max-height: none; }
+  #message.wide #messageArt svg { max-height: none; }
+  #message.wide .msg-words { flex: 1 1 0; min-width: 0; }
 
   #labels .dot { position: absolute; left: 0; top: 0; width: 18px; height: 18px; margin: -12px 0 0 -12px;
     border-radius: 50%; background: #ffcc33; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(0,0,0,0.6); }
@@ -164,7 +169,7 @@
       </g>
     </svg>
   </div>
-  <div id="message" hidden><div id="messageArt"></div><p id="messageText"></p><button id="retryBtn" class="btn plain" type="button" hidden>Try again</button></div>
+  <div id="message" hidden><div id="messageArt" aria-hidden="true"></div><div class="msg-words"><p id="messageText"></p><button id="retryBtn" class="btn plain" type="button" hidden>Try again</button></div></div>
   <aside id="card" hidden aria-live="polite">
     <div class="card-head">
       <h2 id="cardTitle"></h2>
@@ -524,13 +529,16 @@
         });
       });
     });
+    // A swing of the old model can't finish on the new one.
+    if (turn) { turn = null; three.turning = false; }
+    anim = null;
     var swap = three.meshes.length > 0; // the real shuttle replacing the simple one
     var localCentre = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3());
     three.inner.position.copy(localCentre).negate();
     three.inner.add(obj);
     three.meshes = meshes;
     three.upright = null;
-    orient(swap);
+    orient(swap, three.decidedUp);
     if (!swap) {
       // Start looking from the front and the left, a little above.
       var startDir = (three.upright ? new THREE.Vector3(0.3, 0.55, -1) : new THREE.Vector3(1, 0.42, -0.75))
@@ -580,32 +588,54 @@
      its view of it, and the framing slides to the end framing. */
   var turn = null;
   var Z = null;
+  // A part's view direction, for the stack turned to angle.
+  function viewVector(view, angle) {
+    Z = Z || new THREE.Vector3(0, 0, 1);
+    return new THREE.Vector3(view[0], view[1], view[2]).normalize().applyAxisAngle(Z, angle);
+  }
+
   function startTurn(angle) {
     var three = App.three, cam = three.camera;
     Z = Z || new THREE.Vector3(0, 0, 1);
     var a0 = three.model.rotation.z;
     var off0 = cam.position.clone().sub(three.controls.target);
-    var zoom = currentZoom();
-    // Work out the end state, then put the start back.
+    // Carry on from whatever was moving: its zoom and the part it was turning to.
+    var view = null, zoom;
+    if (turn) { view = turn.view; zoom = turn.zoom; }
+    else if (anim) { view = anim.view || null; zoom = anim.plan.zoom; }
+    else zoom = currentZoom();
+    // The end pose's points, then put the start back.
     var savedPts = three.fitPoints, savedBox = three.box;
     three.model.rotation.set(0, 0, angle);
     three.model.updateMatrixWorld(true);
     var endPts = samplePoints(three.meshes, 2500);
     var endBox = new THREE.Box3().setFromObject(three.model);
-    three.fitPoints = endPts; three.box = endBox;
-    var endDir = off0.clone().applyAxisAngle(Z, angle - a0).normalize();
-    var plan = planFrame(endDir, zoom);
     three.model.rotation.set(0, 0, a0);
     three.model.updateMatrixWorld(true);
     three.fitPoints = savedPts; three.box = savedBox;
     var sh = three.shift || { dx: 0, dy: 0 };
     anim = null;
-    turn = { a0: a0, a1: angle, off0: off0, d0: off0.length(), dx0: sh.dx, dy0: sh.dy, plan: plan,
-             pts: endPts, box: endBox, t0: performance.now(), ms: 700 };
+    turn = { a0: a0, a1: angle, off0: off0, d0: off0.length(), dx0: sh.dx, dy0: sh.dy,
+             pts: endPts, box: endBox, zoom: zoom, view: view, t0: performance.now(), ms: 700 };
+    replanTurn();
     three.turning = true;
     if (App.Labels) App.Labels.update(true);
     requestRender();
   }
+
+  // Work out where the swing ends: the part's own view if the tour asked for
+  // one, otherwise the same view of the model; framed for the end pose and
+  // the space left over as it is now.
+  function replanTurn() {
+    var three = App.three;
+    var dir = turn.view ? viewVector(turn.view, turn.a1)
+                        : turn.off0.clone().applyAxisAngle(Z, turn.a1 - turn.a0).normalize();
+    var savedPts = three.fitPoints, savedBox = three.box;
+    three.fitPoints = turn.pts; three.box = turn.box;
+    turn.plan = planFrame(dir, turn.view ? 1 : turn.zoom);
+    three.fitPoints = savedPts; three.box = savedBox;
+  }
+
   function stepTurn(now, finish) {
     var three = App.three, p = turn.plan;
     var k = finish ? 1 : Math.min(1, (now - turn.t0) / turn.ms);
@@ -621,7 +651,10 @@
       if (App.Labels) App.Labels.reset();
       return;
     }
-    var dir = turn.off0.clone().applyAxisAngle(Z, a - turn.a0).normalize();
+    // From "the same view of the model" towards the planned end view.
+    var dir = turn.off0.clone().applyAxisAngle(Z, a - turn.a0).normalize().lerp(p.dir, e);
+    if (dir.lengthSq() < 1e-6) dir.copy(p.dir);
+    dir.normalize();
     three.camera.position.copy(three.controls.target).addScaledVector(dir, turn.d0 + (p.d - turn.d0) * e);
     three.shift = { dx: turn.dx0 + (p.dx - turn.dx0) * e, dy: turn.dy0 + (p.dy - turn.dy0) * e };
     applyShift(three.shift.dx, three.shift.dy);
@@ -801,7 +834,9 @@
   function applyView(reset) {
     var three = App.three;
     if (!has3d()) return;
-    if (turn) stepTurn(0, true);
+    // Something already moving keeps going, to an end framed for the new space.
+    if (turn) { replanTurn(); return; }
+    if (anim && !reset) { anim.plan = planFrame(anim.plan.dir, anim.plan.zoom); return; }
     anim = null;
     useFrame(planFrame(viewDir(), reset ? 1 : currentZoom()));
   }
@@ -812,6 +847,7 @@
     if (!three || !three.ready) return;
     var old = three.free;
     three.free = free;
+    three.decidedUp = up;
     if (!has3d()) return;
     var turned = orient(true, up);
     if (turned === 'turning') { three.lastW = window.innerWidth; three.lastH = window.innerHeight; return; }
@@ -820,7 +856,6 @@
       applyView(true);
       return;
     }
-    if (turn) return; // the turn ends on the new framing
     if (!old || old.x !== free.x || old.y !== free.y || old.w !== free.w || old.h !== free.h ||
         three.lastW !== window.innerWidth || three.lastH !== window.innerHeight) {
       three.lastW = window.innerWidth; three.lastH = window.innerHeight;
@@ -846,12 +881,14 @@
   function turnTo(view) {
     var three = App.three;
     if (!has3d() || !view) return;
-    var to = new THREE.Vector3(view[0], view[1], view[2]).normalize().applyQuaternion(three.model.quaternion);
+    // The stack is swinging over: end the swing on this part's view instead.
+    if (turn) { turn.view = view; replanTurn(); return; }
+    var to = viewVector(view, three.model.rotation.z);
     var plan = planFrame(to, 1);
     if (reduceMotion || T.instant) { anim = null; useFrame(plan); return; }
     var s = three.shift || { dx: 0, dy: 0 };
     anim = { from: viewDir(), d0: three.camera.position.distanceTo(three.controls.target),
-             dx0: s.dx, dy0: s.dy, plan: plan, t0: performance.now(), ms: 800 };
+             dx0: s.dx, dy0: s.dy, plan: plan, view: view, t0: performance.now(), ms: 800 };
   }
   function stepAnim(now) {
     var three = App.three, p = anim.plan;
@@ -874,12 +911,19 @@
     if (state.screen !== 'viewer' || document.hidden || !has3d()) return;
     if (turn) stepTurn(now);
     else if (anim) stepAnim(now);
+    var before = three.camera.position.clone();
     var moved = three.controls.update();
-    // After the child turns or zooms by hand, refit gently once it comes to rest,
-    // so the nose doesn't sit off the top or under the card.
-    if (three.handMoved && !moved && !anim && !turn && !three.dragging) {
-      three.handMoved = false;
-      refit();
+    // After the child turns or zooms by hand, refit gently once the turn has
+    // all but coasted to a stop (damping takes seconds to end completely),
+    // so the nose doesn't sit off the top or under the card. Never while a
+    // finger is still down.
+    if (three.handMoved && !anim && !turn && !three.dragging && !three.pointers.size) {
+      var step = before.distanceTo(three.camera.position);
+      var dist = three.camera.position.distanceTo(three.controls.target);
+      if (!moved || step < dist * 0.002) {
+        three.handMoved = false;
+        refit();
+      }
     }
     if (dirty || moved) {
       dirty = false;
@@ -890,21 +934,28 @@
 
   /* Taps on the shuttle: a tap on or near a dot opens the nearest part. */
   function setupTaps(el) {
-    var down = null, pointers = 0;
+    var down = null;
+    // Every finger (or button) down on the shuttle, until it lifts anywhere.
+    var pointers = App.three.pointers = new Set();
     el.addEventListener('pointerdown', function (e) {
-      pointers++;
-      down = pointers === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
+      pointers.add(e.pointerId);
+      down = pointers.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
     });
-    function up(e) {
-      pointers = Math.max(0, pointers - 1);
+    function lift(e) { pointers.delete(e.pointerId); }
+    window.addEventListener('pointerup', lift, true);
+    window.addEventListener('pointercancel', function (e) { lift(e); down = null; }, true);
+    window.addEventListener('blur', function () { pointers.clear(); down = null; });
+    el.addEventListener('pointerup', function (e) {
       if (!down) return;
       var d = Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y);
       var quick = Date.now() - down.t < 700;
       down = null;
-      if (d < 12 && quick && App.Labels) App.Labels.tapAt(e.clientX, e.clientY);
-    }
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', function () { pointers = Math.max(0, pointers - 1); down = null; });
+      if (d < 12 && quick && App.Labels) {
+        // A card may now open under this finger: guard the spot like a button.
+        noteTap('shuttle', { left: e.clientX - 24, right: e.clientX + 24, top: e.clientY - 24, bottom: e.clientY + 24 }, e.timeStamp);
+        App.Labels.tapAt(e.clientX, e.clientY);
+      }
+    });
   }
 
   /* ---------- Context loss: reload the page ---------- */
@@ -918,6 +969,7 @@
     store('shuttle-reload-t', String(Date.now()));
     if (!ok || n >= 2) { flatMode('lost'); return; }
     store('shuttle-resume', '1');
+    store('shuttle-resume-card', state.card || '');
     location.reload();
   }
 
@@ -1043,11 +1095,30 @@
   $('skipBtn').addEventListener('click', function () { App.skipFilm(); });
   // A second tap on Start lands here; give the welcome sign a moment first.
   $('welcome').addEventListener('click', function () { if (Date.now() - welcomeT0 >= 800) enterViewer(); });
-  $('tourBtn').addEventListener('click', nextPart);
-  $('nextBtn').addEventListener('click', nextPart);
-  $('backBtn').addEventListener('click', closeCard);
-  $('readBtn').addEventListener('click', readCard);
-  $('foldBtn').addEventListener('click', toggleFold);
+  /* Taps follow the flurry rule too. When a tap changes the screen, a new
+     button can appear under the finger (the red Back where the green Next
+     was). A tap on a different button, inside the spot just tapped, less
+     than 800 ms later (event timestamps) is ignored. */
+  var lastTap = null;
+  function noteTap(id, rect, t) { lastTap = { id: id, rect: rect, t: t }; }
+  function guarded(id, fn) {
+    return function (e) {
+      var t = e.timeStamp, x = e.clientX, y = e.clientY;
+      var r = lastTap && lastTap.rect;
+      if (lastTap && lastTap.id !== id && t - lastTap.t < CFG.flurryGap && (x || y) &&
+          x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        lastTap.t = t; // a flurry keeps going while the finger keeps tapping
+        return;
+      }
+      noteTap(id, e.currentTarget.getBoundingClientRect(), t);
+      fn();
+    };
+  }
+  $('tourBtn').addEventListener('click', guarded('tourBtn', nextPart));
+  $('nextBtn').addEventListener('click', guarded('nextBtn', nextPart));
+  $('backBtn').addEventListener('click', guarded('backBtn', closeCard));
+  $('readBtn').addEventListener('click', guarded('readBtn', readCard));
+  $('foldBtn').addEventListener('click', guarded('foldBtn', toggleFold));
 
   /* ---------- Keys ----------
      Space is green, Return is back, V or the Windows key reads the card.
@@ -1114,9 +1185,12 @@
     if (store('shuttle-resume') === '1') {
       // Back after a reload for a lost 3D picture: skip the start, film and welcome.
       store('shuttle-resume', null);
+      var card = store('shuttle-resume-card');
+      store('shuttle-resume-card', null);
       loadEngine();
       show('viewer');
       updateNotice();
+      if (card && partById(card)) openPart(card); // the card that was open
     }
   });
 })();

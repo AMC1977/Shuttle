@@ -176,6 +176,7 @@
 
   function placeMessage(free) {
     var msg = el('message');
+    msg.classList.toggle('wide', free.w > free.h * 1.3);
     msg.style.left = free.x + 'px';
     msg.style.top = free.y + 'px';
     msg.style.width = free.w + 'px';
@@ -194,7 +195,15 @@
      or turn the stack over from one card to the next. The way up is decided
      once per size from the unfolded card with the least room, and kept for
      folding too. */
-  function checkAllCards(W, H) {
+  // Screen readers shouldn't hear every card while the search tries them.
+  function quiet(fn) {
+    var card = el('card'), live = card.getAttribute('aria-live');
+    card.setAttribute('aria-live', 'off');
+    try { return fn(); } finally { card.setAttribute('aria-live', live || 'polite'); }
+  }
+
+  function checkAllCards(W, H) { return quiet(function () { return checkAllCardsLoud(W, H); }); }
+  function checkAllCardsLoud(W, H) {
     var parts = App.PARTS, cur = App.partById(App.st.card), bad = '';
     for (var i = 0; i < parts.length && !bad; i++) {
       App.fillCard(parts[i]);
@@ -208,7 +217,8 @@
   // For an open card: which side of it the shuttle goes, and which way up.
   // Both are chosen once, from every card unfolded, so they stay put
   // through the tour and when the card folds.
-  function cardPlan(W, H, viewer, cls) {
+  function cardPlan(W, H, viewer, cls) { return quiet(function () { return cardPlanLoud(W, H, viewer, cls); }); }
+  function cardPlanLoud(W, H, viewer, cls) {
     var card = el('card'), folded = card.classList.contains('folded');
     var parts = App.PARTS, cur = App.partById(App.st.card);
     var least = { above: null, left: null };
@@ -355,14 +365,15 @@
     return Math.sqrt(dx * dx + dy * dy);
   }
   // Other dots that would make a name at r unclear: it covers part of them, or
-  // it sits as near to them as to its own dot.
+  // it isn't clearly (NAME_MARGIN px) nearer its own dot than theirs.
+  var NAME_MARGIN = 12;
   function crowding(r, own, visible, st) {
     var mine = rectDist(own.x, own.y, r), out = [];
     for (var i = 0; i < visible.length; i++) {
       var o = visible[i];
       if (o === own || o.gone) continue;
       var d = rectDist(o.x, o.y, r), rad = st.card === o.id ? 15 : 12;
-      if (d < rad + 3 || d < mine + 4) out.push(o);
+      if (d < rad + 3 || d < mine + NAME_MARGIN) out.push(o);
     }
     return out;
   }

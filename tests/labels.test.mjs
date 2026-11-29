@@ -104,7 +104,40 @@ function namesOwnTheirDots(size) {
   };
 }
 
+// Stricter than "nearer its own dot": a name must be clearly nearer (by at
+// least 10 px), so it can't sit level with a neighbour's dot.
+function clearMargin(size) {
+  return async (t) => {
+    const page = await openPage(t, { size });
+    await toShuttle(page);
+    const ids = await page.evaluate(() => window.App.TOUR.slice());
+    const problems = [];
+    for (let i = 0; i < ids.length; i++) {
+      await page.click(i === 0 ? '#tourBtn' : '#nextBtn');
+      await settle(page);
+      const p = await page.evaluate(() => {
+        const dots = [...document.querySelectorAll('#labels .dot')].filter((e) => !e.hidden).map((e) => { const b = e.getBoundingClientRect(); return { id: e.dataset.part, x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+        const out = [];
+        for (const e of [...document.querySelectorAll('#labels .name')].filter((e) => !e.hidden)) {
+          const n = e.getBoundingClientRect();
+          const dist = (d) => Math.hypot(Math.max(n.left - d.x, 0, d.x - n.right), Math.max(n.top - d.y, 0, d.y - n.bottom));
+          const own = dots.find((d) => d.id === e.dataset.part);
+          for (const d of dots) if (d !== own && dist(d) < dist(own) + 10) out.push(`name ${e.dataset.part} is ${Math.round(dist(own))} px from its dot and ${Math.round(dist(d))} px from the ${d.id} dot`);
+        }
+        return out;
+      });
+      problems.push(...p.map((x) => `${ids[i]}: ${x}`));
+      if (ids[i] === 'tiles') await t.shot('tiles');
+    }
+    const live = await page.getAttribute('#card', 'aria-live');
+    assert(live === 'polite', 'the card reads out changes again after the layout search (aria-live ' + live + ')');
+    assert(!problems.length, problems.join('\n'));
+  };
+}
+
 export default [
+  { name: 'each name is clearly nearer its own dot at 844x390', run: clearMargin([844, 390]) },
+  { name: 'each name is clearly nearer its own dot at 390x844', run: clearMargin(PHONE) },
   {
     name: 'names stay solid and readable when a card is open',
     run: async (t) => {
