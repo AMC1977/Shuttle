@@ -31,10 +31,10 @@ async function main(t, size) {
 }
 
 // A child's finger drifts between two quick taps on the green button. Any
-// second tap within 36 px of the first, in any direction, 250 ms later, is
+// second tap within 39 px of the first, in any direction, 250 ms later, is
 // part of the same flurry: the card stays open (Back has appeared next to
-// where the finger was). 36 px, not 40: browsers nudge the click point a few
-// px towards the nearest button.
+// where the finger was). The page measures where the finger landed
+// (pointerdown), so the browser nudging the click doesn't matter.
 function driftEveryWay(size) {
   return async (t) => {
     const page = await openPage(t, { size, touch: true, motion: true });
@@ -42,7 +42,7 @@ function driftEveryWay(size) {
     await atRest(page);
     const problems = [];
     for (const [way, ux, uy] of [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]]) {
-      for (const d of [12, 36]) {
+      for (const d of [12, 39]) {
         await page.evaluate(() => window.App.closeCard());
         await page.waitForTimeout(850); // clear of the last tap's flurry
         const b = await page.locator('#tourBtn').boundingBox();
@@ -225,8 +225,8 @@ export default [
       assert(!problems.length, problems.join('; '));
     },
   },
-  { name: 'a second tap up to 36 px away in any direction keeps the card at 844x390', run: driftEveryWay([844, 390]) },
-  { name: 'a second tap up to 36 px away in any direction keeps the card at 360x640', run: driftEveryWay([360, 640]) },
+  { name: 'a second tap up to 39 px away in any direction keeps the card at 844x390', run: driftEveryWay([844, 390]) },
+  { name: 'a second tap up to 39 px away in any direction keeps the card at 360x640', run: driftEveryWay([360, 640]) },
   ...[PHONE, [568, 320], [360, 640], [768, 1024]].map((size) => ({
     name: `tapping Start over and over at one spot ends on the shuttle with no card open at ${size.join('x')}`,
     run: async (t) => {
@@ -329,6 +329,7 @@ export default [
       await waitFor(page, () => window.App.state().card === 'tank', null, 5000);
       await page.waitForTimeout(400);
       const r = await page.locator('#readBtn').boundingBox();
+      assert(Math.hypot(r.x + r.width / 2 - (n.x + n.width / 2), r.y + r.height / 2 - (n.y + n.height / 2)) > 40, 'the Read tap is more than 40 px from the Next tap');
       await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
       const spoken = await page.evaluate(() => window.__spoken);
       assert(spoken.length === 1 && /External Tank/.test(spoken[0]), 'Read to me 400 ms after Next read: ' + JSON.stringify(spoken));
@@ -377,7 +378,7 @@ export default [
     },
   },
   {
-    name: 'a tap on the shuttle after a hand turn is not overridden by the real model arriving',
+    name: 'after turning the shuttle by hand, the real model arriving leaves the view alone',
     run: async (t) => {
       // On a slow line the real model can arrive long after the child has
       // turned the shuttle by hand with a card open. The camera stays theirs.
@@ -422,10 +423,10 @@ export default [
     },
   },
   {
-    name: 'two taps on Next during a busy moment, over 800 ms apart, step once',
+    name: 'two taps on Next during a busy moment, over 800 ms apart, both count',
     run: async (t) => {
-      // A tap handled late runs the flurry on from when it was handled: the
-      // child saw nothing between the two taps, so the second is a repeat.
+      // Taps are timed purely by their own timestamps (the parent's decision):
+      // two taps 1000 ms apart are two taps, even if the page handled both late.
       const page = await openPage(t, { size: PHONE, touch: true });
       await toShuttle(page);
       await tap(page, '#tourBtn');
@@ -440,16 +441,15 @@ export default [
       taps.push(page.touchscreen.tap(p[0] + 3, p[1]));
       await Promise.all(taps);
       await settle(page);
-      assert((await state(page)).card === 'tank', 'two taps during a busy moment stepped to ' + (await state(page)).card);
+      assert((await state(page)).card === 'boosters', 'two taps 1000 ms apart during a busy moment stepped to ' + (await state(page)).card);
       await page.waitForTimeout(850); // the child waits, then taps once
       await page.touchscreen.tap(...p);
       await settle(page);
-      assert((await state(page)).card === 'boosters', 'a tap after the busy moment was swallowed: ' + (await state(page)).card);
+      assert((await state(page)).card === 'engines', 'a tap after the busy moment was swallowed: ' + (await state(page)).card);
     },
   },
   {
     name: 'a tap on a dot whose finger went down just before a busy moment still opens it',
-    todo: 'bug: the shuttle tap handler times the tap with Date.now() when it is handled (quick = under 700 ms), so a finger that lands just before a long task (the model swap took 540 ms at 4x CPU slowdown) and lifts during it is not a tap; use the events\' timeStamp',
     run: async (t) => {
       const page = await openPage(t, { size: PHONE, touch: true, motion: true });
       await toShuttle(page);

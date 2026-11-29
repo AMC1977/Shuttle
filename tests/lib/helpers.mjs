@@ -14,8 +14,11 @@ export function assert(cond, msg) { if (!cond) throw new Error(msg); }
 //   rules: files to break (see server.mjs); test: extra window.__TEST__ settings;
 //   film: override the page's film; init: script run before the page loads.
 //   motion: true to let the page animate (tests normally ask for reduced motion).
-export async function openPage(t, { size = PHONE, rules, test = {}, film, init, touch = false, motion = false } = {}) {
-  const server = await startServer({ rules, film, test: { welcomeMin: 300, instant: !motion, preserve: true, ...test } });
+//   fastTaps: true for tests that walk the tour to check layout or framing, not
+//     taps: the page's flurry rule is set to 0 ms (window.__TEST__.flurryGap) and
+//     tap() doesn't pause. Never use it in a test about taps or keys.
+export async function openPage(t, { size = PHONE, rules, test = {}, film, init, touch = false, motion = false, fastTaps = false } = {}) {
+  const server = await startServer({ rules, film, test: { welcomeMin: 300, instant: !motion, preserve: true, ...(fastTaps ? { flurryGap: 0 } : {}), ...test } });
   t.cleanup(() => server.close());
   const context = await t.browser.newContext({
     viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: touch, reducedMotion: motion ? 'no-preference' : 'reduce',
@@ -27,6 +30,7 @@ export async function openPage(t, { size = PHONE, rules, test = {}, film, init, 
   page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') page.errors.push(m.text()); });
   page.server = server;
+  if (fastTaps) noPause.add(page);
   t.page = page;
   await page.goto(server.url);
   return page;
@@ -44,7 +48,7 @@ export async function toShuttle(page, { press = false } = {}) {
     if (press) await page.keyboard.press('Space'); else await page.click('#startBtn');
   }
   await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode !== 'loading', null, 45000);
-  // Taps on the shuttle count once it has been on screen a moment (800 ms).
+  // Clear of the Start tap's flurry (800 ms), so the test's first tap counts.
   await waitFor(page, () => !window.App.has3d() || (window.App.st.viewerShownAt && performance.now() - window.App.st.viewerShownAt > 850), null, 10000);
   await settle(page);
 }
@@ -172,10 +176,3 @@ export async function tap(page, target) {
   lastTapAt.set(page, Date.now());
 }
 
-// For tests that walk the tour to check layout or framing, not taps: switch
-// the page's flurry rule off (App.CFG.flurryGap = 0) so tap() needn't pause.
-// Never use this in a test about taps or keys.
-export async function noFlurry(page) {
-  await page.evaluate(() => { window.App.CFG.flurryGap = 0; });
-  noPause.add(page);
-}

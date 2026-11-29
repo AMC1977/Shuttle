@@ -209,13 +209,13 @@
     filmStallTimeout: T.filmTimeout || 8000,
     scriptTimeout: T.scriptTimeout || 30000,
     modelTimeout: T.modelTimeout || 25000,
-    flurryGap: 800,
+    flurryGap: T.flurryGap != null ? T.flurryGap : 800,
     mashTime: 10000
   };
 
   var App = window.App = window.App || {};
   App.BUILD = BUILD;
-  App.CFG = CFG;
+  App.CFG = Object.freeze(CFG); // read-only: no live switches in the shipped page
   var $ = function (id) { return document.getElementById(id); };
   var state = { screen: 'start', card: null, lastCard: null, folded: false, mode: 'loading', model: 'none', reason: null };
   App.st = state;
@@ -278,10 +278,11 @@
 
   /* ---------- Welcome sign ---------- */
 
-  var welcomeT0 = 0;
+  var welcomeT0 = 0, welcomeShownAt = 0;
   function welcome() {
     show('welcome');
     welcomeT0 = Date.now();
+    welcomeShownAt = performance.now();
     var ready = false;
     loadEngine().then(function () { ready = true; });
     (function wait() {
@@ -532,7 +533,7 @@
     });
     // A swing of the old model can't finish on the new one. Note whether a
     // swing or a tour turn was under way, to finish it on the new model.
-    var wasTurning = !!turn || !!(anim && anim.view);
+    var wasTurning = !!(turn && turn.view) || !!(anim && anim.view); // on its way to a part's view
     if (turn) { turn = null; three.turning = false; }
     anim = null;
     var swap = three.meshes.length > 0; // the real shuttle replacing the simple one
@@ -971,7 +972,7 @@
     el.addEventListener('pointerdown', function (e) {
       if (e.isPrimary) pointers.clear(); // a first finger down: nothing else can still be down
       pointers.add(e.pointerId);
-      down = pointers.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
+      down = pointers.size === 1 ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
     });
     function lift(e) { pointers.delete(e.pointerId); }
     window.addEventListener('pointerup', lift, true);
@@ -981,15 +982,12 @@
     el.addEventListener('pointerup', function (e) {
       if (!down) return;
       var d = Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y);
-      var quick = Date.now() - down.t < 700;
+      var quick = e.timeStamp - down.t < 700; // the events' own times, even if handled late
       var start = down; // where the finger landed
       down = null;
       if (d < 12 && quick && App.Labels) {
         // Dots and names follow the same flurry rule as the big buttons.
-        // The first moment after the shuttle appears, a tap is still part of
-        // the flurry that got here (a child mashing Start): note it, don't act.
-        var settling = !state.viewerShownAt || e.timeStamp - state.viewerShownAt < CFG.flurryGap;
-        if (tapCounts('shuttle', start.x, start.y, e.timeStamp) && !settling) App.Labels.tapAt(e.clientX, e.clientY);
+        if (tapCounts('shuttle', start.x, start.y, start.t)) App.Labels.tapAt(e.clientX, e.clientY);
       }
     });
   }
@@ -1135,9 +1133,11 @@
   // gets a moment first even when it wasn't reached by a tap (after the film).
   $('welcome').addEventListener('click', function (e) {
     var p = tapPoint(e);
-    if (tapCounts('welcome', p.x, p.y, e.timeStamp) && Date.now() - welcomeT0 >= 800) enterViewer();
+    if (tapCounts('welcome', p.x, p.y, p.t) && p.t - welcomeShownAt >= 800) enterViewer();
   });
-  /* Taps follow the flurry rule too (the parent's decision: taps count like keys).
+  /* Parent's decisions: taps follow the flurry rule like keys, timed purely by
+     event.timeStamp; every ignored tap restarts the 800 ms; no grace period
+     after the shuttle appears, and no allowance for taps handled late.
      Within 800 ms of a tap (event timestamps), a tap on the same big button is
      ignored, and so is any tap within a finger's width (40 px) of the last one,
      because the screen may have changed under the finger: the red Back where the
@@ -1146,35 +1146,35 @@
   var lastTap = null;
   // True if the tap should count. id is the button, or 'shuttle' for dots and names.
   function tapCounts(id, x, y, t) {
-    // A tap handled late (the page was busy) shows its result late, so the
-    // flurry runs on from when it was handled, not from when it was made.
-    var seen = Math.max(t, performance.now());
     if (lastTap && t - lastTap.t < CFG.flurryGap) {
       var near = Math.sqrt((x - lastTap.x) * (x - lastTap.x) + (y - lastTap.y) * (y - lastTap.y)) <= TAP_SPOT;
       if (near || (id === lastTap.id && id !== 'shuttle')) {
-        lastTap.t = seen; lastTap.x = x; lastTap.y = y; // a flurry keeps going while the finger keeps tapping
+        lastTap.t = t; lastTap.x = x; lastTap.y = y; // a flurry keeps going while the finger keeps tapping
         return false;
       }
     }
-    lastTap = { id: id, x: x, y: y, t: seen };
+    lastTap = { id: id, x: x, y: y, t: t };
     return true;
   }
   // Where the finger landed. A browser may move a touch's click a few px
   // towards the nearest button, so use the pointerdown point when there is one.
   var downPt = null;
-  document.addEventListener('pointerdown', function (e) { downPt = { x: e.clientX, y: e.clientY, t: e.timeStamp }; }, true);
+  document.addEventListener('pointerdown', function (e) { downPt = { x: e.clientX, y: e.clientY, t: e.timeStamp, target: e.target }; }, true);
   function tapPoint(e) {
-    if (downPt && e.timeStamp - downPt.t >= 0 && e.timeStamp - downPt.t < 1000) return { x: downPt.x, y: downPt.y };
+    var d = downPt;
+    downPt = null; // used once
+    // The tap's place and time are where and when the finger landed.
+    if (d && e.timeStamp - d.t >= 0 && e.timeStamp - d.t < 1000 && e.currentTarget && e.currentTarget.contains && e.currentTarget.contains(d.target)) return { x: d.x, y: d.y, t: d.t };
     var x = e.clientX, y = e.clientY;
     if (!x && !y && e.currentTarget && e.currentTarget.getBoundingClientRect) {
       var r = e.currentTarget.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2;
     }
-    return { x: x, y: y };
+    return { x: x, y: y, t: e.timeStamp };
   }
   function guarded(id, fn) {
     return function (e) {
       var p = tapPoint(e);
-      if (tapCounts(id, p.x, p.y, e.timeStamp)) fn();
+      if (tapCounts(id, p.x, p.y, p.t)) fn();
     };
   }
   $('tourBtn').addEventListener('click', guarded('tourBtn', nextPart));

@@ -1,13 +1,12 @@
 // Nothing overlaps at any of the six sizes: names, dots, the card, the
 // buttons, the header and the credit line. Checked with no card, with every
 // card in the tour, and with a card folded away.
-import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE, tap, noFlurry } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, layoutProblems, framingProblems, modelFrame, atRest, viewCheck, SIZES, PHONE, tap} from './lib/helpers.mjs';
 
 function atSize(size) {
   return async (t) => {
-    const page = await openPage(t, { size });
+    const page = await openPage(t, { size, fastTaps: true });
     await toShuttle(page);
-    await noFlurry(page); // checks layout, not taps
     const problems = [];
     const note = async (what) => { for (const p of await layoutProblems(page)) problems.push(`${what}: ${p}`); };
     await note('no card');
@@ -38,9 +37,8 @@ function atSize(size) {
 // not shrunk to a speck) through the tour, folding, unfolding and Back.
 function framedAtSize(size) {
   return async (t) => {
-    const page = await openPage(t, { size });
+    const page = await openPage(t, { size, fastTaps: true });
     await toShuttle(page);
-    await noFlurry(page); // checks layout, not taps
     const problems = [];
     const note = async (what) => { await settle(page); problems.push(...await framingProblems(page, what + ': ')); };
     await note('no card');
@@ -65,9 +63,8 @@ function framedAtSize(size) {
 // it is wide.
 function filledAtSize(size) {
   return async (t) => {
-    const page = await openPage(t, { size });
+    const page = await openPage(t, { size, fastTaps: true });
     await toShuttle(page);
-    await noFlurry(page); // checks layout, not taps
     const problems = [];
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     for (let i = 0; i < ids.length; i++) {
@@ -95,9 +92,8 @@ function filledAtSize(size) {
 // turn on its side and back again from one card to the next.
 function steadyThroughTour(size) {
   return async (t) => {
-    const page = await openPage(t, { size });
+    const page = await openPage(t, { size, fastTaps: true });
     await toShuttle(page);
-    await noFlurry(page); // checks layout, not taps
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const seen = [];
     for (let i = 0; i < ids.length; i++) {
@@ -195,7 +191,73 @@ function zoomedIn(size) {
   };
 }
 
+
+// Holds the NASA model back, opens a card that swings the stack, and lets the
+// model in during the swing. Retries (up to 4 tries) until the model really
+// landed while the stack was swinging; the flag is read from the frame before
+// the swap, since the swap itself ends the swing. Returns the page.
+async function modelDuringSwing(t, size, start) {
+  for (let attempt = 0; ; attempt++) {
+    const page = await openPage(t, { size, motion: true });
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+    await page.click('#startBtn');
+    await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+    await atRest(page);
+    assert((await state(page)).model === 'simple', 'the simple shuttle shows while the real one is held back');
+    await page.evaluate(() => {
+      window.__swap = null; let was = false;
+      (function watch() {
+        if (window.App.state().model === 'nasa') { window.__swap = { turning: was }; return; }
+        was = !!window.App.three.turning;
+        requestAnimationFrame(watch);
+      })();
+    });
+    await start(page); // whatever starts the swing
+    await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
+    release();
+    await page.waitForFunction(() => window.__swap, null, { timeout: 30000, polling: 50 });
+    if (!(await page.evaluate(() => window.__swap.turning))) {
+      assert(attempt < 3, 'the model never landed during the swing in 4 tries');
+      await page.context().close();
+      continue;
+    }
+    return page;
+  }
+}
+
 const motionTests = [
+  {
+    name: 'a card open, turned by hand, then the phone turned: the real model landing mid-swing keeps the child\'s view',
+    run: async (t) => {
+      // The swing from turning the phone has no part to go to. The real model
+      // landing during it must not jump the camera to the open card's view.
+      const modelDir = (p) => p.evaluate(() => {
+        const th = window.App.three;
+        return th.camera.position.clone().sub(th.controls.target).normalize().applyQuaternion(th.model.quaternion.clone().invert()).toArray();
+      });
+      let mine = null, partAngle = 0;
+      const page = await modelDuringSwing(t, [390, 844], async (p) => {
+        await tap(p, '#tourBtn'); // the orbiter card
+        await atRest(p);
+        const f = await p.evaluate(() => window.App.Layout.free);
+        const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+        await p.mouse.move(cx, cy); await p.mouse.down();
+        await p.mouse.move(cx - 150, cy + 30, { steps: 10 }); await p.mouse.up();
+        await atRest(p, 10);
+        mine = await modelDir(p);
+        partAngle = await p.evaluate((d) => new THREE.Vector3(...d).angleTo(new THREE.Vector3(...window.App.partById('orbiter').view).normalize()) * 180 / Math.PI, mine);
+        await p.setViewportSize({ width: 844, height: 390 }); // the phone turns: the stack swings to lie down
+      });
+      assert(partAngle > 15, 'the hand turn moved well away from the card\'s view (' + partAngle.toFixed(0) + ' degrees)');
+      await atRest(page);
+      const after = await modelDir(page);
+      const drift = await page.evaluate(([a, b]) => new THREE.Vector3(...a).angleTo(new THREE.Vector3(...b)) * 180 / Math.PI, [mine, after]);
+      if (drift > 6) await t.shot('jumped');
+      assert(drift <= 6, `the camera moved ${drift.toFixed(0)} degrees from the child's view of the shuttle when the model landed`);
+    },
+  },
   { name: 'at 390x844 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn(PHONE) },
   { name: 'at 768x1024 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn([768, 1024]) },
   {
@@ -222,24 +284,8 @@ const motionTests = [
   {
     name: 'at 568x320 with motion on, the real shuttle arriving mid-swing still ends on that part\'s own view, with its name',
     run: async (t) => {
-      // Sideways, the first card swings the stack. Hold the NASA model back
-      // until the swing has started, so it lands during the swing.
-      const page = await openPage(t, { size: [568, 320], motion: true });
-      let release;
-      const gate = new Promise((r) => { release = r; });
-      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
-      await page.click('#startBtn');
-      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
-      await atRest(page);
-      await page.evaluate(() => {
-        // Note whether the stack was still swinging when the model arrived.
-        window.__swap = null;
-        (function watch() { const st = window.App.state(); if (st.model === 'nasa') { window.__swap = { turning: !!window.App.three.turning }; return; } requestAnimationFrame(watch); })();
-        window.App.openPart('engines');
-      });
-      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
-      release();
-      await page.waitForFunction(() => window.__swap, null, { timeout: 30000, polling: 50 });
+      // Sideways, the first card swings the stack; the model lands during it.
+      const page = await modelDuringSwing(t, [568, 320], (p) => p.evaluate(() => window.App.openPart('engines')));
       const problems = await viewAfterSwing(page, 'model arrived during the swing');
       const named = await page.evaluate(() => [...document.querySelectorAll('#labels .name')].some((e) => !e.hidden && e.dataset.part === 'engines'));
       if (!named) problems.push('the Main engines name is not shown');
@@ -335,18 +381,7 @@ const motionTests = [
     run: async (t) => {
       // On a slow line the drawn 3D shuttle shows first. The child opens a
       // card, the stack swings, and the NASA model lands during the swing.
-      const page = await openPage(t, { size: [320, 568], motion: true });
-      let release;
-      const gate = new Promise((r) => { release = r; });
-      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
-      await page.click('#startBtn');
-      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
-      await atRest(page);
-      assert((await state(page)).model === 'simple', 'the simple shuttle shows while the real one is held back');
-      await page.evaluate(() => window.App.openPart('engines')); // what a tap on its dot does
-      await page.waitForFunction(() => window.App.three.turning, null, { timeout: 5000, polling: 'raf' });
-      release();
-      await page.waitForFunction(() => window.App.state().model === 'nasa', null, { timeout: 30000, polling: 50 });
+      const page = await modelDuringSwing(t, [320, 568], (p) => p.evaluate(() => window.App.openPart('engines')));
       const problems = await viewAfterSwing(page, 'model arrived mid-swing');
       if (problems.length) await t.shot('after-swap');
       assert(!problems.length, problems.join('\n'));
