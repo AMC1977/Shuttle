@@ -1,6 +1,6 @@
 // The main path: Start, welcome sign, then the 3D shuttle.
 import { createRequire } from 'node:module';
-import { openPage, toShuttle, state, waitFor, assert, settle, litFraction, layoutProblems, framingProblems, atRest, SIZES, PHONE, LAPTOP, tap } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, waitFor, assert, settle, litFraction, layoutProblems, framingProblems, atRest, viewCheck, SIZES, PHONE, LAPTOP, tap } from './lib/helpers.mjs';
 const sharp = createRequire(import.meta.url)('sharp');
 
 async function main(t, size) {
@@ -227,28 +227,42 @@ export default [
   },
   { name: 'a second tap up to 36 px away in any direction keeps the card at 844x390', run: driftEveryWay([844, 390]) },
   { name: 'a second tap up to 36 px away in any direction keeps the card at 360x640', run: driftEveryWay([360, 640]) },
-  ...[PHONE, [568, 320]].map((size) => ({
+  ...[PHONE, [568, 320], [360, 640], [768, 1024]].map((size) => ({
     name: `tapping Start over and over at one spot ends on the shuttle with no card open at ${size.join('x')}`,
     run: async (t) => {
       // Only the first tap of a flurry counts (the parent's decision). A child
       // keeps tapping where Start was: one tap shows the welcome sign, a later
       // one goes on to the shuttle, and the taps after that, still in the same
       // flurry, must not open whichever dot is under the finger.
-      const page = await openPage(t, { size, touch: true, motion: true, test: { welcomeMin: 2500 } });
-      const b = await page.locator('#startBtn').boundingBox();
-      const x = b.x + b.width / 2, y = b.y + b.height / 2;
-      const seen = [];
-      for (let i = 0; i < 14; i++) {
-        await page.touchscreen.tap(x + (i % 2) * 4, y);
+      // The taps' own timestamps are logged in the page. On a loaded machine
+      // the test can fall behind (a tap waits on the busy page) and leave a gap
+      // over 800 ms, which the rule rightly counts as a new tap: such a run
+      // says nothing, so it is tried again.
+      for (let attempt = 0; ; attempt++) {
+        const page = await openPage(t, { size, touch: true, motion: true, test: { welcomeMin: 2500 }, init: () => {
+          window.__taps = [];
+          document.addEventListener('pointerup', (e) => { const st = window.App && window.App.st; window.__taps.push({ t: e.timeStamp, screen: st ? st.screen + (st.card ? ':' + st.card : '') : '?' }); }, true);
+        } });
+        const b = await page.locator('#startBtn').boundingBox();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        for (let i = 0; i < 14; i++) {
+          await page.touchscreen.tap(x + (i % 2) * 4, y);
+          await page.waitForTimeout(300); // a flurry: taps 300 ms apart
+        }
+        await waitFor(page, () => window.App.state().screen === 'viewer');
+        await settle(page);
+        const taps = await page.evaluate(() => window.__taps);
+        const gap = Math.max(...taps.slice(1).map((p, i) => p.t - taps[i].t));
+        if (gap >= 750) {
+          assert(attempt < 3, `the test could not keep its taps under 800 ms apart (largest gap ${Math.round(gap)} ms) in 4 tries`);
+          await page.context().close();
+          continue;
+        }
         const s = await state(page);
-        seen.push(s.screen + (s.card ? ':' + s.card : ''));
-        await page.waitForTimeout(300); // a flurry: taps 300 ms apart
+        if (s.card) await t.shot('card-opened');
+        assert(!s.card, `the mashing opened the ${s.card} card (screens seen: ${[...new Set(taps.map((p) => p.screen))].join(' > ')}; largest gap ${Math.round(gap)} ms)`);
+        return;
       }
-      await waitFor(page, () => window.App.state().screen === 'viewer');
-      await settle(page);
-      const s = await state(page);
-      if (s.card) await t.shot('card-opened');
-      assert(!s.card, `the mashing opened the ${s.card} card (screens seen: ${[...new Set(seen)].join(' > ')})`);
     },
   })),
   {
@@ -389,4 +403,117 @@ export default [
       assert(angle < 3, `the real model arriving turned the camera ${angle.toFixed(0)} degrees away from where the child left it`);
     },
   },
+
+  {
+    name: 'the first tap on a dot a second after the shuttle appears opens its card',
+    run: async (t) => {
+      // Taps in the first 800 ms after the shuttle's first frame are noted but
+      // don't act (a flurry from Start). A deliberate tap a second in must work.
+      const page = await openPage(t, { size: PHONE, touch: true, motion: true, test: { welcomeMin: 2500 } });
+      await page.click('#startBtn');
+      await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.st.viewerShownAt && window.App.Labels.visible.length > 0);
+      await page.waitForFunction(() => performance.now() - window.App.st.viewerShownAt >= 1000, null, { polling: 'raf' });
+      const d = await page.evaluate(() => window.App.Labels.visible[0]);
+      await page.touchscreen.tap(d.x, d.y);
+      await settle(page);
+      const c = (await state(page)).card;
+      if (c !== d.id) await t.shot('first-tap');
+      assert(c === d.id, `a tap on the ${d.id} dot 1 s after the shuttle appeared gave ${c}`);
+    },
+  },
+  {
+    name: 'two taps on Next during a busy moment, over 800 ms apart, step once',
+    run: async (t) => {
+      // A tap handled late runs the flurry on from when it was handled: the
+      // child saw nothing between the two taps, so the second is a repeat.
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await waitFor(page, () => window.App.state().card === 'orbiter');
+      await page.waitForTimeout(850); // clear of the flurry
+      const b = await page.locator('#nextBtn').boundingBox();
+      const p = [b.x + b.width / 2, b.y + b.height / 2];
+      // The page is busy for 1.5 s (as when the real model is unpacked).
+      await page.evaluate(() => { setTimeout(() => { const e = performance.now() + 1500; while (performance.now() < e); }, 0); });
+      const taps = [page.touchscreen.tap(...p)];
+      await new Promise((r) => setTimeout(r, 1000));
+      taps.push(page.touchscreen.tap(p[0] + 3, p[1]));
+      await Promise.all(taps);
+      await settle(page);
+      assert((await state(page)).card === 'tank', 'two taps during a busy moment stepped to ' + (await state(page)).card);
+      await page.waitForTimeout(850); // the child waits, then taps once
+      await page.touchscreen.tap(...p);
+      await settle(page);
+      assert((await state(page)).card === 'boosters', 'a tap after the busy moment was swallowed: ' + (await state(page)).card);
+    },
+  },
+  {
+    name: 'a tap on a dot whose finger went down just before a busy moment still opens it',
+    todo: 'bug: the shuttle tap handler times the tap with Date.now() when it is handled (quick = under 700 ms), so a finger that lands just before a long task (the model swap took 540 ms at 4x CPU slowdown) and lifts during it is not a tap; use the events\' timeStamp',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true, motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      await page.waitForTimeout(850);
+      const d = await page.evaluate(() => window.App.Labels.visible[0]);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: d.x, y: d.y, id: 0 }] });
+      const busy = page.evaluate(() => new Promise((res) => setTimeout(() => { const e = performance.now() + 800; while (performance.now() < e); res(); }, 0)));
+      await new Promise((r) => setTimeout(r, 80)); // the finger lifts 80 ms later, while the page is busy
+      const up = cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await busy; await up;
+      await settle(page);
+      assert((await state(page)).card === d.id, `a tap on the ${d.id} dot across a busy moment gave ${(await state(page)).card}`);
+    },
+  },
+  ...[[390, 844], [568, 320]].map((size) => ({
+    name: `with a finger on the shuttle when the real model arrives, the view of the shuttle stays the child's at ${size.join('x')}`,
+    run: async (t) => {
+      // Card open, the child is turning it by hand, the NASA model lands. The
+      // camera keeps the child's view of the shuttle (in the shuttle's own
+      // frame: the stack may stand up or lie down for the new model).
+      const page = await openPage(t, { size, motion: true });
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+      await page.click('#startBtn');
+      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+      await atRest(page);
+      await tap(page, '#tourBtn');
+      await atRest(page);
+      const f = await page.evaluate(() => window.App.Layout.free);
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      const local = () => page.evaluate(() => { const th = window.App.three; return th.camera.position.clone().sub(th.controls.target).normalize().applyQuaternion(th.model.quaternion.clone().invert()).toArray(); });
+      await page.mouse.move(cx, cy); await page.mouse.down();
+      await page.mouse.move(cx + 150, cy + 30, { steps: 10 });
+      await page.waitForFunction(() => window.App.three.dragging, null, { polling: 50 });
+      // The drag coasts a moment even with the finger still down: wait until it is still.
+      await page.waitForFunction(() => {
+        const p = window.App.three.camera.position, w = window.__held || (window.__held = { p: p.clone(), k: 0 });
+        w.k = p.distanceTo(w.p) < 1e-4 ? w.k + 1 : 0; w.p.copy(p);
+        return w.k >= 10;
+      }, null, { polling: 'raf', timeout: 10000 });
+      const before = await local();
+      release();
+      await page.waitForFunction(() => window.App.state().model === 'nasa', null, { timeout: 30000, polling: 50 });
+      // The new model may stand the stack up or lay it down (a short swing that
+      // keeps the view of the shuttle); wait for it to end, finger still down.
+      await page.waitForFunction(() => {
+        const th = window.App.three, p = th.camera.position, w = window.__held2 || (window.__held2 = { p: p.clone(), k: 0 });
+        w.k = !th.turning && p.distanceTo(w.p) < 1e-4 ? w.k + 1 : 0; w.p.copy(p);
+        return w.k >= 10;
+      }, null, { polling: 'raf', timeout: 10000 });
+      assert(await page.evaluate(() => window.App.three.dragging), 'the finger is still down');
+      const held = await local();
+      await page.mouse.up();
+      await atRest(page, 10);
+      const after = await local();
+      const ang = (a, b) => Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) * 180 / Math.PI;
+      const v = await viewCheck(page);
+      if (ang(before, after) > 5) await t.shot('taken-over');
+      assert(ang(before, held) < 5, `with the finger down the view moved ${ang(before, held).toFixed(0)} degrees`);
+      assert(ang(before, after) < 5, `after letting go the view moved ${ang(before, after).toFixed(0)} degrees (card view now ${v.angle.toFixed(0)} degrees away)`);
+      assert(v.angle > 20, 'the hand turn was big enough to tell apart from the card view: ' + v.angle.toFixed(0));
+    },
+  })),
 ];

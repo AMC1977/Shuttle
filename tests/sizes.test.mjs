@@ -248,6 +248,47 @@ const motionTests = [
       assert(!problems.length, problems.join('\n'));
     },
   },
+  ...[[390, 844], [1280, 800]].map((size) => ({
+    name: `at ${size.join('x')} with motion on, the real shuttle arriving mid tour turn still ends on that part's own view`,
+    run: async (t) => {
+      // A card is open; Next turns the camera to the next part, and the NASA
+      // model lands while that turn is running. Released just before Next, so
+      // it lands a few hundred ms in; checked that it did land mid-turn.
+      for (let attempt = 0; ; attempt++) {
+        const page = await openPage(t, { size, motion: true });
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+        await page.click('#startBtn');
+        await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+        await atRest(page);
+        await page.evaluate(() => window.App.openPart('orbiter'));
+        await atRest(page);
+        await page.evaluate(() => {
+          window.__swap = null; let prev = null, moving = false;
+          (function w() {
+            const cur = window.App.three.camera.position.clone();
+            if (window.App.state().model === 'nasa') { window.__swap = { at: performance.now(), moving }; return; }
+            moving = !!prev && prev.distanceTo(cur) > 1e-4; prev = cur;
+            requestAnimationFrame(w);
+          })();
+        });
+        release();
+        const t0 = await page.evaluate(() => { window.App.openPart('tank'); return performance.now(); });
+        await page.waitForFunction(() => window.__swap, null, { timeout: 30000, polling: 50 });
+        const sw = await page.evaluate(() => window.__swap);
+        if (!(sw.at > t0 && sw.moving)) {
+          assert(attempt < 3, 'the model never landed during the turn in 4 tries');
+          await page.context().close();
+          continue;
+        }
+        const problems = await viewAfterSwing(page, 'model arrived mid tour turn');
+        if (problems.length) await t.shot('after-swap');
+        assert(!problems.length, problems.join('\n'));
+        return;
+      }
+    },
+  })),
   ...[[390, 844], [768, 1024]].map((size) => ({
     name: `at ${size.join('x')} pinched right in, then right out, the shuttle stays findable and Next frames it again`,
     run: async (t) => {
