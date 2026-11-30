@@ -840,4 +840,27 @@ export default [
       assert((await state(page)).card === 'tank', 'a tap on Next that rolled 10 px did nothing: ' + (await state(page)).card);
     },
   },
+  {
+    name: 'a tap on Next whose finger rolls 14 px inside the button still counts',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const b = await page.locator('#nextBtn').boundingBox();
+      const x = b.x + b.width / 2 - 7, y = b.y + b.height / 2;
+      assert(x + 14 < b.x + b.width - 2, 'the roll stays inside Next');
+      await page.waitForTimeout(850);
+      await page.evaluate(() => { window.__clicks = 0; document.getElementById('nextBtn').addEventListener('click', () => window.__clicks++); });
+      await touch('touchStart', [[x, y]]); await page.waitForTimeout(40);
+      for (let i = 1; i <= 7; i++) { await touch('touchMove', [[x + i * 2, y]]); await page.waitForTimeout(15); }
+      await touch('touchEnd', []);
+      await settle(page);
+      const clicks = await page.evaluate(() => window.__clicks);
+      if (clicks === 0) { console.log('      note: the browser sent no click for a 14 px roll, so there is nothing to count (skipped)'); return; }
+      assert(clicks === 1, 'the browser sent ' + clicks + ' clicks for a 14 px roll; recheck this test');
+      assert((await state(page)).card === 'tank', 'a tap on Next that rolled 14 px inside it did nothing: ' + (await state(page)).card);
+    },
+  },
 ];

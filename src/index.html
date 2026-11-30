@@ -555,8 +555,11 @@
       three.fitDist = 0;
     }
     state.model = kind;
-    updateNotice();
+    // Frame first, then let the notice and credit change the layout: a swing
+    // that change starts then measures the zoom against this fresh framing,
+    // not a half-way distance.
     applyView(!swap, carriedZoom);
+    updateNotice();
     if (App.Labels) App.Labels.reset();
     // A card open and the camera was on its way to it (the swap landed
     // mid-swing), or the page came back after a lost 3D picture: show that
@@ -1221,7 +1224,7 @@
     var l = lift;
     // The click's own lift: not yet used, on this button (the welcome sign has
     // no button, so a lift on the screen is its own), however late it's handled.
-    if (l && !l.used && e.timeStamp - l.t >= -1 && (l.kind === id || (id === 'welcome' && l.kind === 'screen'))) { l.used = true; return l.counts; }
+    if (l && !l.used && e.timeStamp - l.t >= -1 && e.timeStamp - l.t < 1000 && (l.kind === id || (id === 'welcome' && l.kind === 'screen'))) { l.used = true; return l.counts; }
     // (A browser sends no click after a two-finger press or a press dragged off
     // a button, so those need no rule here.)
     var r = e.currentTarget.getBoundingClientRect();
@@ -1240,8 +1243,9 @@
   };
 
   // A second tap on Start lands here. A tap on the welcome sign goes on to the
-  // shuttle. It follows the tap rule (so a flurry of taps from Start doesn't carry on onto a dot), and the sign
-  // gets a moment first even when it wasn't reached by a tap (after the film).
+  // shuttle. It follows the tap rule (so a flurry of taps from Start doesn't
+  // carry on onto a dot), and the sign gets a moment first even when it wasn't
+  // reached by a tap (after the film).
   $('welcome').addEventListener('click', function (e) {
     if (clickCounts('welcome', e) && e.timeStamp - welcomeShownAt >= 800) enterViewer();
   });
