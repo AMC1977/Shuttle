@@ -684,4 +684,122 @@ export default [
       assert((await state(page)).card === d.id, 'a tap after the flurry opened ' + (await state(page)).card);
     },
   },
+  ...[[320, 568], [568, 320]].map((size) => ({
+    name: `mashing Start with held presses sent on a finger's own schedule opens no card at ${size.join('x')}`,
+    run: async (t) => {
+      // A finger doesn't wait for the page. Each press is held 250 to 500 ms
+      // and the touches are sent on a timer without waiting for the page to
+      // answer, every lift under 800 ms after the one before, so presses are
+      // held across the change from the welcome sign to the shuttle. The
+      // whole flurry is one flurry: no card may open. A run the machine
+      // couldn't keep under 800 ms says nothing, so it is tried again.
+      for (let attempt = 0; ; attempt++) {
+        const page = await openPage(t, { size, touch: true, motion: true, test: { welcomeMin: 2500 }, init: () => {
+          window.__ups = []; window.__opened = 0;
+          document.addEventListener('pointerup', (e) => window.__ups.push(e.timeStamp), true);
+        } });
+        await page.evaluate(() => { const o = window.App.openPart; window.App.openPart = function () { window.__opened++; return o.apply(this, arguments); }; });
+        const cdp = await page.context().newCDPSession(page);
+        const b = await page.locator('#startBtn').boundingBox();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        const sends = [];
+        const at = (ms, type, pts) => new Promise((r) => setTimeout(() => { sends.push(cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts }).catch(() => {})); r(); }, ms));
+        const timers = [];
+        let tm = 0, prev = 0;
+        for (let i = 0; i < 20; i++) {
+          const hold = 250 + ((i * 97) % 250);
+          if (i) tm += prev + 60 + ((i * 53) % Math.max(1, 760 - hold - 60)); // the next press after the lift, lifts under 760 ms apart
+          prev = hold;
+          timers.push(at(tm, 'touchStart', [{ x: x + (i % 3) - 1, y: y + (i % 2) * 2, id: 1 }]), at(tm + hold, 'touchEnd', []));
+        }
+        await Promise.all(timers); await Promise.all(sends);
+        await waitFor(page, () => window.App.state().screen === 'viewer');
+        await settle(page);
+        const ups = await page.evaluate(() => window.__ups);
+        const gap = Math.max(...ups.slice(1).map((u, i) => u - ups[i]));
+        if (gap >= 790) {
+          assert(attempt < 3, `the test could not keep its lifts under 800 ms apart (largest gap ${Math.round(gap)} ms) in 4 tries`);
+          await page.context().close();
+          continue;
+        }
+        const s = await state(page), opened = await page.evaluate(() => window.__opened);
+        if (s.card || opened) await t.shot('card-opened');
+        assert(!s.card && !opened, `held-press mashing opened ${opened} card(s), now ${s.card} (largest lift gap ${Math.round(gap)} ms)`);
+        return;
+      }
+    },
+  })),
+  {
+    name: 'a quick tap on Next straight after a pinch, a drag or a cancelled touch still counts',
+    run: async (t) => {
+      // A pinch, a drag or a touch the phone takes back (pointercancel, as an
+      // OS gesture does) is not a tap. None of them may swallow the next real
+      // tap, even one 50 ms later.
+      const page = await openPage(t, { size: PHONE, touch: true, motion: true });
+      await toShuttle(page);
+      await atRest(page);
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id], i) => ({ x, y, id: id ?? i })) });
+      await tap(page, '#tourBtn');
+      await atRest(page);
+      const order = await page.evaluate(() => window.App.TOUR.slice());
+      const b = await page.locator('#nextBtn').boundingBox();
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      const f = await page.evaluate(() => window.App.Layout.free);
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      const gestures = {
+        pinch: async () => {
+          await touch('touchStart', [[cx, cy - 30], [cx, cy + 30]]);
+          for (let i = 1; i <= 6; i++) { await touch('touchMove', [[cx, cy - 30 - 6 * i], [cx, cy + 30 + 6 * i]]); await page.waitForTimeout(16); }
+          await touch('touchEnd', [[cx, cy + 66, 1]]); await touch('touchEnd', []);
+        },
+        drag: async () => {
+          await touch('touchStart', [[cx, cy]]);
+          for (let i = 1; i <= 6; i++) { await touch('touchMove', [[cx - 12 * i, cy]]); await page.waitForTimeout(16); }
+          await touch('touchEnd', []);
+        },
+        cancel: async () => { await touch('touchStart', [[x, y]]); await page.waitForTimeout(80); await touch('touchCancel', []); },
+      };
+      let want = order.indexOf('orbiter');
+      for (const [what, g] of Object.entries(gestures)) {
+        await page.waitForTimeout(850); // clear of the last tap's flurry
+        await g();
+        await page.waitForTimeout(50);
+        await touch('touchStart', [[x, y]]); await page.waitForTimeout(50); await touch('touchEnd', []);
+        await settle(page);
+        want = (want + 1) % order.length;
+        const c = (await state(page)).card;
+        if (c !== order[want]) await t.shot('swallowed-after-' + what);
+        assert(c === order[want], `a tap on Next 50 ms after a ${what} was swallowed (card ${c}, wanted ${order[want]})`);
+        await atRest(page);
+      }
+    },
+  },
+  {
+    name: 'a tap on Next whose finger wobbles under 12 px (diagonally too) still counts',
+    run: async (t) => {
+      // A four-year-old's finger rolls a little as it taps. The press tracker
+      // treats a 12 px move as a drag. A wobble of 6 px across and 6 px down
+      // (8.5 px) is under that, and the browser itself still calls it a click,
+      // so it must count.
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const b = await page.locator('#nextBtn').boundingBox();
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      await page.waitForTimeout(850);
+      await page.evaluate(() => { window.__clicks = 0; document.getElementById('nextBtn').addEventListener('click', () => window.__clicks++); });
+      await touch('touchStart', [[x, y]]); await page.waitForTimeout(40);
+      await touch('touchMove', [[x + 3, y + 3]]); await page.waitForTimeout(20);
+      await touch('touchMove', [[x + 6, y + 6]]); await page.waitForTimeout(40);
+      await touch('touchEnd', []);
+      await settle(page);
+      const clicks = await page.evaluate(() => window.__clicks);
+      assert(clicks === 1, 'the browser sent ' + clicks + ' clicks for the wobbly tap; recheck this test');
+      const c = (await state(page)).card;
+      assert(c === 'tank', `a tap on Next that wobbled 6 px across and 6 px down did nothing (card ${c})`);
+    },
+  },
 ];

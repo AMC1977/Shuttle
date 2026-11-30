@@ -319,6 +319,35 @@ const motionTests = [
       }
     },
   })),
+  ...[[[390, 844], [844, 390], true], [[390, 844], [844, 390], false], [[1280, 800], [800, 1280], true], [[800, 1280], [1280, 800], true]].map(([from, to, card]) => ({
+    name: `the phone turned from ${from.join('x')} ${card ? 'with a card open' : 'with no card'}, the real model landing just after the swing starts: the shuttle is still framed`,
+    run: async (t) => {
+      // The real model can arrive while the stack swings to lie down or stand
+      // up (the real swing length, not a test setting). Wherever it lands, once
+      // everything is still the whole shuttle must sit in the space left over,
+      // not stay zoomed in at a half-way framing, cut off or under the card.
+      const page = await openPage(t, { size: from, motion: true });
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
+      await page.click('#startBtn');
+      await page.waitForFunction(() => window.App.state().screen === 'viewer' && window.App.has3d(), null, { timeout: 45000, polling: 50 });
+      await atRest(page);
+      if (card) { await tap(page, '#tourBtn'); await atRest(page); }
+      assert(!(await framingProblems(page)).length, 'framed before the phone turned');
+      const a0 = await page.evaluate(() => window.App.three.model.rotation.z);
+      await page.setViewportSize({ width: to[0], height: to[1] });
+      // Let the model in once the stack is a third of the way round.
+      await page.waitForFunction((a) => Math.abs(window.App.three.model.rotation.z - a) > Math.PI / 6, a0, { timeout: 5000, polling: 'raf' });
+      release();
+      await page.waitForFunction(() => window.App.state().model === 'nasa', null, { timeout: 30000, polling: 50 });
+      await atRest(page, 10);
+      await settle(page);
+      const problems = (await framingProblems(page)).concat(await layoutProblems(page));
+      if (problems.length) await t.shot('not-framed');
+      assert(!problems.length, problems.join('; '));
+    },
+  })),
   { name: 'at 390x844 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn(PHONE) },
   { name: 'at 768x1024 zoomed right in, the shuttle\'s middle and some dots stay on screen', run: zoomedIn([768, 1024]) },
   {
