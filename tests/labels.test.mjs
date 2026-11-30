@@ -1,5 +1,5 @@
 // Dots and names on the model. Every dot, and every name, opens the right card.
-import { openPage, toShuttle, state, assert, settle, atRest, PHONE, LAPTOP, SIZES, tap } from './lib/helpers.mjs';
+import { openPage, toShuttle, state, assert, settle, atRest, PHONE, LAPTOP, SIZES, tap} from './lib/helpers.mjs';
 
 async function dotFor(page, id) {
   await page.evaluate((id) => { window.App.openPart(id); window.App.closeCard(); }, id);
@@ -30,7 +30,7 @@ function everyDot(size) {
 // shows only with its name (no nameless dots cluttering the view).
 function namesWithCard(size) {
   return async (t) => {
-    const page = await openPage(t, { size });
+    const page = await openPage(t, { size, fastTaps: true });
     await toShuttle(page);
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const problems = [];
@@ -81,7 +81,7 @@ function nameOwnerProblems(page) {
 
 function namesOwnTheirDots(size) {
   return async (t) => {
-    const page = await openPage(t, { size });
+    const page = await openPage(t, { size, fastTaps: true });
     await toShuttle(page);
     const problems = [];
     let shot = false;
@@ -108,7 +108,7 @@ function namesOwnTheirDots(size) {
 // least 10 px), so it can't sit level with a neighbour's dot.
 function clearMargin(size) {
   return async (t) => {
-    const page = await openPage(t, { size });
+    const page = await openPage(t, { size, fastTaps: true });
     await toShuttle(page);
     const ids = await page.evaluate(() => window.App.TOUR.slice());
     const problems = [];

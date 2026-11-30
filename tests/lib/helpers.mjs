@@ -14,8 +14,11 @@ export function assert(cond, msg) { if (!cond) throw new Error(msg); }
 //   rules: files to break (see server.mjs); test: extra window.__TEST__ settings;
 //   film: override the page's film; init: script run before the page loads.
 //   motion: true to let the page animate (tests normally ask for reduced motion).
-export async function openPage(t, { size = PHONE, rules, test = {}, film, init, touch = false, motion = false } = {}) {
-  const server = await startServer({ rules, film, test: { welcomeMin: 300, instant: !motion, preserve: true, ...test } });
+//   fastTaps: true for tests that walk the tour to check layout or framing, not
+//     taps: the page's flurry rule is set to 0 ms (window.__TEST__.flurryGap) and
+//     tap() doesn't pause. Never use it in a test about taps or keys.
+export async function openPage(t, { size = PHONE, rules, test = {}, film, init, touch = false, motion = false, fastTaps = false } = {}) {
+  const server = await startServer({ rules, film, test: { welcomeMin: 300, instant: !motion, preserve: true, ...(fastTaps ? { flurryGap: 0 } : {}), ...test } });
   t.cleanup(() => server.close());
   const context = await t.browser.newContext({
     viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1, hasTouch: touch, reducedMotion: motion ? 'no-preference' : 'reduce',
@@ -27,6 +30,7 @@ export async function openPage(t, { size = PHONE, rules, test = {}, film, init, 
   page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') page.errors.push(m.text()); });
   page.server = server;
+  if (fastTaps) noPause.add(page);
   t.page = page;
   await page.goto(server.url);
   return page;
@@ -40,10 +44,15 @@ export async function waitFor(page, fn, arg, timeout = 30000) {
 
 // Start, then on to the shuttle. Waits until the 3D (or the flat message) is ready.
 export async function toShuttle(page, { press = false } = {}) {
+  let tapped = 0;
   if ((await state(page)).screen === 'start') {
     if (press) await page.keyboard.press('Space'); else await page.click('#startBtn');
+    tapped = Date.now();
   }
   await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode !== 'loading', null, 45000);
+  // Clear of the Start tap's flurry (800 ms after it), so the test's first tap counts.
+  const wait = 850 - (Date.now() - tapped);
+  if (tapped && wait > 0) await page.waitForTimeout(wait);
   await settle(page);
 }
 
@@ -161,10 +170,12 @@ export function viewCheck(page) {
 // tap within 800 ms of the last one on the same button, or within a finger's
 // width of it, is ignored by the page. This waits out the rule first.
 const lastTapAt = new WeakMap();
+const noPause = new WeakSet();
 export async function tap(page, target) {
-  const wait = 850 - (Date.now() - (lastTapAt.get(page) || 0));
+  const wait = noPause.has(page) ? 0 : 850 - (Date.now() - (lastTapAt.get(page) || 0));
   if (wait > 0) await page.waitForTimeout(wait);
   if (typeof target === 'string') await page.click(target);
   else await page.mouse.click(target[0], target[1]);
   lastTapAt.set(page, Date.now());
 }
+

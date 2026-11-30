@@ -154,4 +154,22 @@ export default [
       assert(await page.evaluate(() => window.__spoken.length) === 2, 'a tap after a pause reads it again');
     },
   },
+  {
+    name: 'four quick taps on the fold button fold the card once',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, init: SPEECH_SPY, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await pause(page, 900);
+      const b = await page.locator('#foldBtn').boundingBox();
+      for (let i = 0; i < 4; i++) { await page.touchscreen.tap(b.x + b.width / 2 + i * 2, b.y + b.height / 2); await pause(page, 150); }
+      await settle(page);
+      assert(await page.evaluate(() => window.App.state().folded) === true, 'four quick taps on fold left the card unfolded (an even number counted)');
+      await pause(page, 900);
+      const b2 = await page.locator('#foldBtn').boundingBox();
+      await page.touchscreen.tap(b2.x + b2.width / 2, b2.y + b2.height / 2);
+      await settle(page);
+      assert(await page.evaluate(() => window.App.state().folded) === false, 'a tap after a pause did not open the card again');
+    },
+  },
 ];
