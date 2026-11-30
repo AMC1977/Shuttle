@@ -356,8 +356,13 @@ const motionTests = [
       }
     },
   })),
-  ...[[[390, 844], [844, 390], true], [[390, 844], [844, 390], false], [[1280, 800], [800, 1280], true], [[800, 1280], [1280, 800], true]].map(([from, to, card]) => ({
-    name: `the phone turned from ${from.join('x')} ${card ? 'with a card open' : 'with no card'}, the real model landing just after the swing starts: the shuttle is still framed`,
+  // The fourth entry: how far round the stack is (in radians) when the model is let in.
+  // 320x568 with a card: the stack stands up beside the card, then the credit
+  // line that comes with the real model shrinks the space so it lies down
+  // again. Landing half way round, that second swing must not keep the
+  // half-way zoom (it did, at 0.5 to 0.9, the stack under the card).
+  ...[[[390, 844], [844, 390], true], [[390, 844], [844, 390], false], [[1280, 800], [800, 1280], true], [[800, 1280], [1280, 800], true], [[320, 568], [568, 320], true, Math.PI / 4]].map(([from, to, card, at = Math.PI / 6]) => ({
+    name: `the phone turned from ${from.join('x')} ${card ? 'with a card open' : 'with no card'}, the real model landing ${at > Math.PI / 6 ? 'half way through' : 'just after'} the swing${at > Math.PI / 6 ? '' : ' starts'}: the shuttle is still framed`,
     run: async (t) => {
       // The real model can arrive while the stack swings to lie down or stand
       // up (the real swing length, not a test setting). Wherever it lands, once
@@ -374,8 +379,8 @@ const motionTests = [
       assert(!(await framingProblems(page)).length, 'framed before the phone turned');
       const a0 = await page.evaluate(() => window.App.three.model.rotation.z);
       await page.setViewportSize({ width: to[0], height: to[1] });
-      // Let the model in once the stack is a third of the way round.
-      await page.waitForFunction((a) => Math.abs(window.App.three.model.rotation.z - a) > Math.PI / 6, a0, { timeout: 5000, polling: 'raf' });
+      // Let the model in once the stack is far enough round (a third, or half).
+      await page.waitForFunction(([a, at]) => Math.abs(window.App.three.model.rotation.z - a) > at, [a0, at], { timeout: 5000, polling: 'raf' });
       release();
       await page.waitForFunction(() => window.App.state().model === 'nasa', null, { timeout: 30000, polling: 50 });
       await atRest(page, 10);
