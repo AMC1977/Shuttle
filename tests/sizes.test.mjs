@@ -270,9 +270,10 @@ const motionTests = [
         const th = window.App.three;
         return th.camera.position.clone().sub(th.controls.target).normalize().applyQuaternion(th.model.quaternion.clone().invert()).toArray();
       });
-      let delay = 150; // how long into the swing to let the model in; tuned each try
+      let delay = 600; // how long into the swing to let the model in; tuned each try
       for (let attempt = 0; ; attempt++) {
-        const page = await openPage(t, { size: from, motion: true });
+        // A slow swing (2.4 s, a test setting) leaves room to land the model in its middle third.
+        const page = await openPage(t, { size: from, motion: true, test: { turnMs: 2400 } });
         let release;
         const gate = new Promise((r) => { release = r; });
         await page.route('**/models/**', async (route) => { await gate; await route.continue(); });
@@ -305,7 +306,7 @@ const motionTests = [
         const sw = await page.evaluate(() => window.__swap);
         const part = Math.abs(sw.at - a0) / (Math.PI / 2); // how far round the stack had swung
         if (!sw.turning || part < 1 / 3 || part > 2 / 3) {
-          delay = Math.max(0, delay + (!sw.turning || part > 2 / 3 ? -60 : 60));
+          delay = Math.max(0, delay + (!sw.turning || part > 2 / 3 ? -250 : 250));
           assert(attempt < 5, `the model never landed half way through the swing in 6 tries (last at ${Math.round(part * 100)}%)`);
           await page.context().close();
           continue;

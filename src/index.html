@@ -210,6 +210,7 @@
     scriptTimeout: T.scriptTimeout || 30000,
     modelTimeout: T.modelTimeout || 25000,
     flurryGap: T.flurryGap != null ? T.flurryGap : 800,
+    turnMs: T.turnMs || 700, // the swing between upright and lying down
     mashTime: 10000
   };
 
@@ -628,7 +629,7 @@
     var sh = three.shift || { dx: 0, dy: 0 };
     anim = null;
     turn = { a0: a0, a1: angle, off0: off0, d0: off0.length(), dx0: sh.dx, dy0: sh.dy,
-             pts: endPts, box: endBox, zoom: zoom, view: view, t0: performance.now(), ms: 700 };
+             pts: endPts, box: endBox, zoom: zoom, view: view, t0: performance.now(), ms: CFG.turnMs };
     replanTurn();
     three.turning = true;
     if (App.Labels) App.Labels.update(true);
