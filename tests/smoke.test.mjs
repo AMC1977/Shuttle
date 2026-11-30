@@ -319,7 +319,14 @@ export default [
       // counts once, at its lift, and a tap 300 ms after that lift is part of
       // the same flurry. A two-finger tap or a press dragged off the button is
       // not a tap: it counts for nothing and swallows nothing.
-      const page = await openPage(t, { size: PHONE, touch: true });
+      // The page logs each one-finger lift (the taps the rule times), so the
+      // "swallows nothing" checks can assert the gap from the last real tap.
+      const page = await openPage(t, { size: PHONE, touch: true, init: () => {
+        window.__single = []; let down = 0, most = 0;
+        document.addEventListener('pointerdown', () => { down++; most = Math.max(most, down); }, true);
+        document.addEventListener('pointerup', (e) => { down = Math.max(0, down - 1); if (!down) { if (most === 1) window.__single.push(e.timeStamp); most = 0; } }, true);
+        document.addEventListener('pointercancel', () => { down = Math.max(0, down - 1); if (!down) most = 0; }, true);
+      } });
       await toShuttle(page);
       await tap(page, '#tourBtn');
       const cdp = await page.context().newCDPSession(page);
@@ -327,6 +334,8 @@ export default [
       const b = await page.locator('#nextBtn').boundingBox();
       const x = b.x + b.width / 2, y = b.y + b.height / 2;
       const card = async () => { await settle(page); return (await state(page)).card; };
+      // Gap from the one-finger lift before the last one to the last one.
+      const lastGap = async () => { const s = await page.evaluate(() => window.__single); return s[s.length - 1] - s[s.length - 2]; };
       await page.waitForTimeout(850);
       await touch('touchStart', [[x, y]]); await page.waitForTimeout(1300); await touch('touchEnd', []);
       assert(await card() === 'tank', 'a 1.3 s press on Next stepped once: ' + await card());
@@ -338,16 +347,24 @@ export default [
       assert(await card() === 'tank', 'a two-finger tap on Next stepped the tour: ' + await card());
       await page.waitForTimeout(300);
       await page.touchscreen.tap(x, y);
-      assert(await card() === 'boosters', 'a two-finger tap swallowed the next tap on Next: ' + await card());
+      const g1 = await lastGap();
+      assert(g1 >= 800, `the tap after the two-finger tap was only ${Math.round(g1)} ms after the last real tap, so this check tests nothing`);
+      assert(await card() === 'boosters', `a two-finger tap swallowed the next tap on Next (${Math.round(g1)} ms after the last real tap): ` + await card());
       await page.waitForTimeout(850);
       const f = await page.evaluate(() => window.App.Layout.free);
       await touch('touchStart', [[x, y]]);
       for (let i = 1; i <= 8; i++) { await touch('touchMove', [[x + (f.x + f.w / 2 - x) * i / 8, y + (f.y + f.h / 2 - y) * i / 8]]); await page.waitForTimeout(16); }
       await touch('touchEnd', []);
+      const dragEnd = await page.evaluate(() => performance.now()); // the page's clock just after the lift
       assert(await card() === 'boosters', 'a press dragged off Next stepped the tour: ' + await card());
       await page.waitForTimeout(200);
       await page.touchscreen.tap(x, y);
-      assert(await card() === 'engines', 'a press dragged off Next swallowed the next tap on Next: ' + await card());
+      // The drag ends without a tap (the browser cancels it as a pan), so time
+      // the next tap from the drag's end, and from the last real tap.
+      const s2 = await page.evaluate(() => window.__single);
+      const afterDrag = s2[s2.length - 1] - dragEnd, fromTap = s2[s2.length - 1] - s2[s2.length - 2];
+      assert(afterDrag < 800 && fromTap >= 800, `the tap after the drag came ${Math.round(afterDrag)} ms after the drag and ${Math.round(fromTap)} ms after the last real tap; this check needs under and over 800 ms`);
+      assert(await card() === 'engines', `a press dragged off Next swallowed the next tap on Next (${Math.round(afterDrag)} ms after the drag): ` + await card());
     },
   },
   {
@@ -778,10 +795,10 @@ export default [
   {
     name: 'a tap on Next whose finger wobbles under 12 px (diagonally too) still counts',
     run: async (t) => {
-      // A four-year-old's finger rolls a little as it taps. The press tracker
-      // treats a 12 px move as a drag. A wobble of 6 px across and 6 px down
-      // (8.5 px) is under that, and the browser itself still calls it a click,
-      // so it must count.
+      // A four-year-old's finger rolls a little as it taps. On a button, a
+      // finger that rolls and lifts on the button still taps it (the 12 px drag
+      // rule is for the shuttle only). A wobble of 6 px across and 6 px down,
+      // which the browser itself calls a click, must count.
       const page = await openPage(t, { size: PHONE, touch: true });
       await toShuttle(page);
       await tap(page, '#tourBtn');
@@ -800,6 +817,27 @@ export default [
       assert(clicks === 1, 'the browser sent ' + clicks + ' clicks for the wobbly tap; recheck this test');
       const c = (await state(page)).card;
       assert(c === 'tank', `a tap on Next that wobbled 6 px across and 6 px down did nothing (card ${c})`);
+    },
+  },
+  {
+    name: 'a tap on Next whose finger rolls 10 px along the button still counts',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const b = await page.locator('#nextBtn').boundingBox();
+      const x = b.x + b.width / 2 - 5, y = b.y + b.height / 2;
+      await page.waitForTimeout(850);
+      await page.evaluate(() => { window.__clicks = 0; document.getElementById('nextBtn').addEventListener('click', () => window.__clicks++); });
+      await touch('touchStart', [[x, y]]); await page.waitForTimeout(40);
+      for (let i = 1; i <= 5; i++) { await touch('touchMove', [[x + i * 2, y]]); await page.waitForTimeout(15); }
+      await touch('touchEnd', []);
+      await settle(page);
+      const clicks = await page.evaluate(() => window.__clicks);
+      assert(clicks === 1, 'the browser sent ' + clicks + ' clicks for a 10 px roll; recheck this test');
+      assert((await state(page)).card === 'tank', 'a tap on Next that rolled 10 px did nothing: ' + (await state(page)).card);
     },
   },
 ];

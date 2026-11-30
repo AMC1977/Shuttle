@@ -229,6 +229,40 @@ async function modelDuringSwing(t, size, start) {
 
 const motionTests = [
   {
+    name: 'a card opened during a phone-turn swing blends to its view without a jump',
+    run: async (t) => {
+      // The swing from turning the phone has no part to go to; opening a card
+      // part way gives it one. The camera must glide there from where it is.
+      const page = await openPage(t, { size: [390, 844], motion: true, test: { turnMs: 1600 } });
+      await toShuttle(page);
+      await atRest(page);
+      const a0 = await page.evaluate(() => window.App.three.model.rotation.z);
+      await page.evaluate(() => {
+        window.__steps = []; let prev = null;
+        (function rec() {
+          const th = window.App.three, d = th.camera.position.clone().sub(th.controls.target).normalize();
+          if (prev) window.__steps.push(prev.angleTo(d) * 180 / Math.PI);
+          prev = d;
+          if (window.__steps.length < 600) requestAnimationFrame(rec);
+        })();
+      });
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.waitForFunction((a) => Math.abs(window.App.three.model.rotation.z - a) > Math.PI / 6, a0, { timeout: 5000, polling: 'raf' });
+      assert(await page.evaluate(() => window.App.three.turning), 'still swinging when the card opens');
+      await page.evaluate(() => window.App.openPart('engines'));
+      await atRest(page);
+      await settle(page);
+      const steps = await page.evaluate(() => window.__steps);
+      const worst = Math.max(...steps);
+      const v = await viewCheck(page);
+      const problems = await framingProblems(page);
+      if (worst > 10) problems.push(`the camera jumped ${worst.toFixed(0)} degrees in one frame`);
+      if (v.angle > 8) problems.push(`ended ${v.angle.toFixed(0)} degrees from the engines' own view`);
+      if (problems.length) await t.shot('after');
+      assert(!problems.length, problems.join('; '));
+    },
+  },
+  {
     name: 'a card open, turned by hand, then the phone turned: the real model landing mid-swing keeps the child\'s view',
     run: async (t) => {
       // The swing from turning the phone has no part to go to. The real model
@@ -313,8 +347,11 @@ const motionTests = [
         }
         await atRest(page);
         const drift = await page.evaluate(([a, b]) => new THREE.Vector3(...a).angleTo(new THREE.Vector3(...b)) * 180 / Math.PI, [mine, await modelDir(page)]);
-        if (drift > 6) await t.shot('jumped');
+        await settle(page);
+        const framing = (await framingProblems(page)).concat(await layoutProblems(page));
+        if (drift > 6 || framing.length) await t.shot('jumped');
         assert(drift <= 6, `the model landed ${Math.round(part * 100)}% through the swing and the camera moved ${drift.toFixed(0)} degrees from the child's view of the shuttle`);
+        assert(!framing.length, `the model landed ${Math.round(part * 100)}% through the swing: ` + framing.join('; '));
         return;
       }
     },
