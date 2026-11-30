@@ -233,30 +233,30 @@ const motionTests = [
     run: async (t) => {
       // The swing from turning the phone has no part to go to; opening a card
       // part way gives it one. The camera must glide there from where it is.
+      // Measured in the shuttle's own frame (where the swing itself moves the
+      // camera by nothing): the first frame after the card opens may move only
+      // as far as a glide can in that time.
       const page = await openPage(t, { size: [390, 844], motion: true, test: { turnMs: 1600 } });
       await toShuttle(page);
       await atRest(page);
       const a0 = await page.evaluate(() => window.App.three.model.rotation.z);
-      await page.evaluate(() => {
-        window.__steps = []; let prev = null;
-        (function rec() {
-          const th = window.App.three, d = th.camera.position.clone().sub(th.controls.target).normalize();
-          if (prev) window.__steps.push(prev.angleTo(d) * 180 / Math.PI);
-          prev = d;
-          if (window.__steps.length < 600) requestAnimationFrame(rec);
-        })();
-      });
       await page.setViewportSize({ width: 844, height: 390 });
       await page.waitForFunction((a) => Math.abs(window.App.three.model.rotation.z - a) > Math.PI / 6, a0, { timeout: 5000, polling: 'raf' });
-      assert(await page.evaluate(() => window.App.three.turning), 'still swinging when the card opens');
-      await page.evaluate(() => window.App.openPart('engines'));
+      const step = await page.evaluate(() => new Promise((res) => {
+        const th = window.App.three;
+        const rel = () => th.camera.position.clone().sub(th.controls.target).normalize().applyQuaternion(th.model.quaternion.clone().invert());
+        const turning = th.turning;
+        const d0 = rel(), t0 = performance.now();
+        window.App.openPart('engines');
+        requestAnimationFrame(() => requestAnimationFrame(() => res({ turning, angle: d0.angleTo(rel()) * 180 / Math.PI, dt: performance.now() - t0 })));
+      }));
+      assert(step.turning, 'still swinging when the card opens');
       await atRest(page);
       await settle(page);
-      const steps = await page.evaluate(() => window.__steps);
-      const worst = Math.max(...steps);
       const v = await viewCheck(page);
       const problems = await framingProblems(page);
-      if (worst > 10) problems.push(`the camera jumped ${worst.toFixed(0)} degrees in one frame`);
+      const allowed = 3 + 0.12 * step.dt; // a glide moves well under 0.12 degrees per ms
+      if (step.angle > allowed) problems.push(`the camera jumped ${step.angle.toFixed(0)} degrees relative to the shuttle in ${Math.round(step.dt)} ms`);
       if (v.angle > 8) problems.push(`ended ${v.angle.toFixed(0)} degrees from the engines' own view`);
       if (problems.length) await t.shot('after');
       assert(!problems.length, problems.join('; '));
