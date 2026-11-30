@@ -663,8 +663,10 @@
       if (App.Labels) App.Labels.reset();
       return;
     }
-    // From "the same view of the model" towards the planned end view.
-    var dir = turn.off0.clone().applyAxisAngle(Z, a - turn.a0).normalize().lerp(p.dir, e);
+    // A swing with no part to go to keeps the camera fixed relative to the
+    // model the whole way. One going to a part blends towards its view.
+    var dir = turn.off0.clone().applyAxisAngle(Z, a - turn.a0).normalize();
+    if (turn.view) dir.lerp(p.dir, e);
     if (dir.lengthSq() < 1e-6) dir.copy(p.dir);
     dir.normalize();
     three.camera.position.copy(three.controls.target).addScaledVector(dir, turn.d0 + (p.d - turn.d0) * e);
@@ -981,14 +983,14 @@
     document.addEventListener('visibilitychange', function () { if (document.hidden) { pointers.clear(); down = null; } });
     el.addEventListener('pointerup', function (e) {
       if (!down) return;
-      var d = Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y);
-      var quick = e.timeStamp - down.t < 700; // the events' own times, even if handled late
-      var start = down; // where the finger landed
+      var start = down;
       down = null;
-      if (d < 12 && quick && App.Labels) {
-        // Dots and names follow the same flurry rule as the big buttons.
-        if (tapCounts('shuttle', start.x, start.y, start.t)) App.Labels.tapAt(e.clientX, e.clientY);
-      }
+      // The page has already judged this lift against the flurry rule (it
+      // enters the flurry even if it opens nothing). A dot or name opens only
+      // for a quick tap that counts, timed by the events' own timestamps.
+      var tap = App.takeShuttleTap(e);
+      var quick = e.timeStamp - start.t < 700;
+      if (tap && tap.counts && quick && App.Labels) App.Labels.tapAt(e.clientX, e.clientY);
     });
   }
 
@@ -1128,27 +1130,27 @@
   $('startBtn').addEventListener('click', guarded('startBtn', start));
   $('skipBtn').addEventListener('click', guarded('skipBtn', function () { App.skipFilm(); }));
   // A second tap on Start lands here; give the welcome sign a moment first.
-  // A tap on the welcome sign goes on to the shuttle. It follows the tap rule
-  // (so a flurry of taps from Start doesn't carry on onto a dot), and the sign
-  // gets a moment first even when it wasn't reached by a tap (after the film).
-  $('welcome').addEventListener('click', function (e) {
-    var p = tapPoint(e);
-    if (tapCounts('welcome', p.x, p.y, p.t) && p.t - welcomeShownAt >= 800) enterViewer();
-  });
-  /* Parent's decisions: taps follow the flurry rule like keys, timed purely by
-     event.timeStamp; every ignored tap restarts the 800 ms; no grace period
-     after the shuttle appears, and no allowance for taps handled late.
-     Within 800 ms of a tap (event timestamps), a tap on the same big button is
-     ignored, and so is any tap within a finger's width (40 px) of the last one,
-     because the screen may have changed under the finger: the red Back where the
-     green Next was, or another dot sliding under it as the shuttle turns. */
-  var TAP_SPOT = 40;
+  /* Parent's decisions: taps follow the flurry rule like keys. A tap is timed
+     from the LIFT: the pointerup's event.timeStamp, where the finger came off
+     (a click with no matching pointerup uses its own timeStamp). So a child who
+     holds Next gets the full 800 ms after the card opens on the lift. Every
+     ignored tap restarts the 800 ms. No grace after the shuttle appears, and no
+     allowance for taps handled late. Keys are timed by keydown.
+     Within 800 ms of a tap, a tap on the same big button is ignored, and so is
+     any tap within a finger's width (40 px, measured where the finger landed)
+     of the last one, because the screen may have changed under the finger: the
+     red Back where the green Next was, or another dot sliding under it as the
+     shuttle turns. Every completed tap on the page (one finger, lifted where it
+     landed) enters the flurry, even one that does nothing: on the film, or on
+     a screen that changed while the finger was down. */
+  var TAP_SPOT = 40, MOVE_SLOP = 12;
+  var BIG = { startBtn: 1, skipBtn: 1, tourBtn: 1, nextBtn: 1, backBtn: 1, readBtn: 1, foldBtn: 1, retryBtn: 1 };
   var lastTap = null;
-  // True if the tap should count. id is the button, or 'shuttle' for dots and names.
+  // True if a tap of this kind, landed at x, y and lifted at t, should count.
   function tapCounts(id, x, y, t) {
     if (lastTap && t - lastTap.t < CFG.flurryGap) {
       var near = Math.sqrt((x - lastTap.x) * (x - lastTap.x) + (y - lastTap.y) * (y - lastTap.y)) <= TAP_SPOT;
-      if (near || (id === lastTap.id && id !== 'shuttle')) {
+      if (near || (id === lastTap.id && BIG[id])) {
         lastTap.t = t; lastTap.x = x; lastTap.y = y; // a flurry keeps going while the finger keeps tapping
         return false;
       }
@@ -1156,27 +1158,62 @@
     lastTap = { id: id, x: x, y: y, t: t };
     return true;
   }
-  // Where the finger landed. A browser may move a touch's click a few px
-  // towards the nearest button, so use the pointerdown point when there is one.
-  var downPt = null;
-  document.addEventListener('pointerdown', function (e) { downPt = { x: e.clientX, y: e.clientY, t: e.timeStamp, target: e.target }; }, true);
-  function tapPoint(e) {
-    var d = downPt;
-    downPt = null; // used once
-    // The tap's place and time are where and when the finger landed.
-    if (d && e.timeStamp - d.t >= 0 && e.timeStamp - d.t < 1000 && e.currentTarget && e.currentTarget.contains && e.currentTarget.contains(d.target)) return { x: d.x, y: d.y, t: d.t };
-    var x = e.clientX, y = e.clientY;
-    if (!x && !y && e.currentTarget && e.currentTarget.getBoundingClientRect) {
-      var r = e.currentTarget.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2;
-    }
-    return { x: x, y: y, t: e.timeStamp };
+
+  // Follow each one-finger press across the whole page. At its lift, judge it
+  // once; the click (or the shuttle's own handler) then uses that judgement.
+  var press = null, lift = null, notTapAt = -Infinity;
+  function tapKind(el) {
+    var b = el && el.closest ? el.closest('button') : null;
+    if (b && b.id) return b.id;
+    if (el && el.tagName === 'CANVAS') return 'shuttle';
+    return 'screen';
+  }
+  document.addEventListener('pointerdown', function (e) {
+    if (e.isPrimary) press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, bad: false };
+    else if (press) press.bad = true; // a second finger: a pinch, not a tap
+  }, true);
+  document.addEventListener('pointermove', function (e) {
+    if (press && e.pointerId === press.id && Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) >= MOVE_SLOP) press.bad = true; // a drag
+  }, true);
+  document.addEventListener('pointercancel', function (e) {
+    if (press && e.pointerId === press.id) { press = null; lift = null; notTapAt = e.timeStamp; }
+  }, true);
+  document.addEventListener('pointerup', function (e) {
+    var p = press;
+    if (!p || e.pointerId !== p.id) return;
+    press = null;
+    if (p.bad || Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y) >= MOVE_SLOP) { lift = null; notTapAt = e.timeStamp; return; }
+    var kind = tapKind(e.target);
+    lift = { kind: kind, x: p.x, y: p.y, down: p.t, t: e.timeStamp, counts: tapCounts(kind, p.x, p.y, e.timeStamp) };
+  }, true);
+
+  // Did this click count? It uses the tap judged at its lift. A click with no
+  // matching pointerup (from a keyboard or a script) is judged by its own time.
+  function clickCounts(id, e) {
+    var l = lift;
+    if (l && e.timeStamp - l.t >= -1 && e.timeStamp - l.t < 500) { lift = null; return l.counts; }
+    if (e.timeStamp - notTapAt < 500) return false; // the end of a drag or a two-finger press
+    var r = e.currentTarget.getBoundingClientRect();
+    var x = e.clientX || r.left + r.width / 2, y = e.clientY || r.top + r.height / 2;
+    return tapCounts(id, x, y, e.timeStamp);
   }
   function guarded(id, fn) {
-    return function (e) {
-      var p = tapPoint(e);
-      if (tapCounts(id, p.x, p.y, p.t)) fn();
-    };
+    return function (e) { if (clickCounts(id, e)) fn(); };
   }
+  App.takeShuttleTap = function (e) {
+    // The shuttle's handler runs after the page's capture listener has judged the lift.
+    var l = lift;
+    if (!l || l.kind !== 'shuttle' || l.t !== e.timeStamp) return null;
+    lift = null;
+    return l;
+  };
+
+  // A tap on the welcome sign goes on to the shuttle. It follows the tap rule
+  // (so a flurry of taps from Start doesn't carry on onto a dot), and the sign
+  // gets a moment first even when it wasn't reached by a tap (after the film).
+  $('welcome').addEventListener('click', function (e) {
+    if (clickCounts('welcome', e) && e.timeStamp - welcomeShownAt >= 800) enterViewer();
+  });
   $('tourBtn').addEventListener('click', guarded('tourBtn', nextPart));
   $('nextBtn').addEventListener('click', guarded('nextBtn', nextPart));
   $('backBtn').addEventListener('click', guarded('backBtn', closeCard));

@@ -44,12 +44,15 @@ export async function waitFor(page, fn, arg, timeout = 30000) {
 
 // Start, then on to the shuttle. Waits until the 3D (or the flat message) is ready.
 export async function toShuttle(page, { press = false } = {}) {
+  let tapped = 0;
   if ((await state(page)).screen === 'start') {
     if (press) await page.keyboard.press('Space'); else await page.click('#startBtn');
+    tapped = Date.now();
   }
   await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.state().mode !== 'loading', null, 45000);
-  // Clear of the Start tap's flurry (800 ms), so the test's first tap counts.
-  await waitFor(page, () => !window.App.has3d() || (window.App.st.viewerShownAt && performance.now() - window.App.st.viewerShownAt > 850), null, 10000);
+  // Clear of the Start tap's flurry (800 ms after it), so the test's first tap counts.
+  const wait = 850 - (Date.now() - tapped);
+  if (tapped && wait > 0) await page.waitForTimeout(wait);
   await settle(page);
 }
 

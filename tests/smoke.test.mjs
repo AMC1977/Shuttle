@@ -230,11 +230,12 @@ export default [
   ...[PHONE, [568, 320], [360, 640], [768, 1024]].map((size) => ({
     name: `tapping Start over and over at one spot ends on the shuttle with no card open at ${size.join('x')}`,
     run: async (t) => {
-      // Only the first tap of a flurry counts (the parent's decision). A child
-      // keeps tapping where Start was: one tap shows the welcome sign, a later
-      // one goes on to the shuttle, and the taps after that, still in the same
-      // flurry, must not open whichever dot is under the finger.
-      // The taps' own timestamps are logged in the page. On a loaded machine
+      // Only the first tap of a flurry counts (the parent's decision), timed
+      // from each lift. A child keeps tapping where Start was: the first tap
+      // shows the welcome sign, the sign moves on to the shuttle by itself,
+      // and the taps after that, still in the same flurry, must not open
+      // whichever dot is under the finger. The lifts' own timestamps
+      // (pointerup) are logged in the page. On a loaded machine
       // the test can fall behind (a tap waits on the busy page) and leave a gap
       // over 800 ms, which the rule rightly counts as a new tap: such a run
       // says nothing, so it is tried again.
@@ -314,9 +315,10 @@ export default [
   {
     name: 'a long press on Next counts once, and a two-finger tap or a press dragged off Next swallows nothing',
     run: async (t) => {
-      // Taps are timed from the finger landing (pointerdown), or the click if
-      // the press lasted over a second. None of these may count twice, and
-      // none may swallow the deliberate tap after it.
+      // Taps are timed from the lift (the parent's decision). A long press
+      // counts once, at its lift, and a tap 300 ms after that lift is part of
+      // the same flurry. A two-finger tap or a press dragged off the button is
+      // not a tap: it counts for nothing and swallows nothing.
       const page = await openPage(t, { size: PHONE, touch: true });
       await toShuttle(page);
       await tap(page, '#tourBtn');
@@ -491,8 +493,7 @@ export default [
   {
     name: 'the first tap on a dot a second after the shuttle appears opens its card',
     run: async (t) => {
-      // Taps in the first 800 ms after the shuttle's first frame are noted but
-      // don't act (a flurry from Start). A deliberate tap a second in must work.
+      // A deliberate first tap on a dot opens its card.
       const page = await openPage(t, { size: PHONE, touch: true, motion: true, test: { welcomeMin: 2500 } });
       await page.click('#startBtn');
       await waitFor(page, () => window.App.state().screen === 'viewer' && window.App.st.viewerShownAt && window.App.Labels.visible.length > 0);
@@ -508,23 +509,34 @@ export default [
   {
     name: 'two taps on Next during a busy moment, over 800 ms apart, both count',
     run: async (t) => {
-      // Taps are timed purely by their own timestamps (the parent's decision):
-      // two taps 1000 ms apart are two taps, even if the page handled both late.
-      const page = await openPage(t, { size: PHONE, touch: true });
+      // Taps are timed by their own lift timestamps (the parent's decision):
+      // two taps lifted 1000 ms apart are two taps, even if the page handles
+      // the second late. The page logs its own lift times, and the test checks
+      // the gap really was over 800 ms.
+      const page = await openPage(t, { size: PHONE, touch: true, init: () => {
+        window.__ups = [];
+        document.addEventListener('pointerup', (e) => window.__ups.push(e.timeStamp), true);
+      } });
       await toShuttle(page);
       await tap(page, '#tourBtn');
       await waitFor(page, () => window.App.state().card === 'orbiter');
       await page.waitForTimeout(850); // clear of the flurry
       const b = await page.locator('#nextBtn').boundingBox();
       const p = [b.x + b.width / 2, b.y + b.height / 2];
-      // The page is busy for 1.5 s (as when the real model is unpacked).
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      await page.touchscreen.tap(...p); // the first tap, lifted now
+      const t1 = Date.now();
+      // Then the page is busy for 1.5 s (as when the real model is unpacked),
+      // and the second tap lands and lifts 1000 ms after the first, during it.
       await page.evaluate(() => { setTimeout(() => { const e = performance.now() + 1500; while (performance.now() < e); }, 0); });
-      const taps = [page.touchscreen.tap(...p)];
-      await new Promise((r) => setTimeout(r, 1000));
-      taps.push(page.touchscreen.tap(p[0] + 3, p[1]));
-      await Promise.all(taps);
+      await new Promise((r) => setTimeout(r, Math.max(0, 1000 - (Date.now() - t1))));
+      await Promise.all([touch('touchStart', [[p[0] + 3, p[1]]]), touch('touchEnd', [])]);
       await settle(page);
-      assert((await state(page)).card === 'boosters', 'two taps 1000 ms apart during a busy moment stepped to ' + (await state(page)).card);
+      const ups = await page.evaluate(() => window.__ups);
+      const gap = ups[ups.length - 1] - ups[ups.length - 2];
+      assert(gap >= 800, `the two lifts were only ${Math.round(gap)} ms apart by the page's clock, so this run tests nothing`);
+      assert((await state(page)).card === 'boosters', `two taps lifted ${Math.round(gap)} ms apart during a busy moment stepped to ` + (await state(page)).card);
       await page.waitForTimeout(850); // the child waits, then taps once
       await page.touchscreen.tap(...p);
       await settle(page);
@@ -599,4 +611,77 @@ export default [
       assert(v.angle > 20, 'the hand turn was big enough to tell apart from the card view: ' + v.angle.toFixed(0));
     },
   })),
+  {
+    name: 'taps are timed from the lift: a held press gets the full 800 ms after it',
+    run: async (t) => {
+      // The parent's decision: a child who holds the green button for 0.6 s
+      // gets 800 ms after the card opens (on the lift), not after the press.
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const card = async () => { await settle(page); return (await state(page)).card; };
+      const g = await page.locator('#tourBtn').boundingBox();
+      const gx = g.x + g.width / 2, gy = g.y + 6;
+      // Hold green for 600 ms; the card opens on the lift.
+      await touch('touchStart', [[gx, gy]]); await page.waitForTimeout(600); await touch('touchEnd', []);
+      assert(await card() === 'orbiter', 'the held press opened the first card');
+      // 250 ms after the lift (850 ms after the press), at the same spot: now red Back.
+      await page.waitForTimeout(250);
+      const onBack = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('#backBtn'), [gx, gy]);
+      assert(onBack, 'red Back is under the finger now; the buttons have moved, so recheck this test');
+      await page.touchscreen.tap(gx, gy);
+      assert(await card() === 'orbiter', 'a tap 250 ms after the lift closed the card');
+      // Hold Next for 600 ms, then tap Next again far along it, 250 ms after the lift.
+      await page.waitForTimeout(850);
+      const n = await page.locator('#nextBtn').boundingBox();
+      await touch('touchStart', [[n.x + 8, n.y + n.height / 2]]); await page.waitForTimeout(600); await touch('touchEnd', []);
+      assert(await card() === 'tank', 'the held press on Next stepped once');
+      await page.waitForTimeout(250);
+      await page.touchscreen.tap(n.x + n.width - 8, n.y + n.height / 2);
+      assert(await card() === 'tank', 'a tap on the same button 250 ms after the lift counted');
+      // 850 ms after the lift, a tap counts.
+      await page.waitForTimeout(850);
+      await page.touchscreen.tap(n.x + n.width / 2, n.y + n.height / 2);
+      assert(await card() === 'boosters', 'a tap 850 ms after the last lift was swallowed');
+    },
+  },
+  {
+    name: 'a click with no finger behind it is timed by the click itself',
+    run: async (t) => {
+      // A click with no matching pointerup (from a script or assistive tech)
+      // falls back to its own timestamp under the same rule.
+      const page = await openPage(t, { size: PHONE });
+      await toShuttle(page);
+      await tap(page, '#tourBtn');
+      await page.waitForTimeout(850);
+      const after2 = await page.evaluate(() => { const b = document.getElementById('nextBtn'); b.click(); b.click(); return window.App.state().card; });
+      assert(after2 === 'tank', 'two script clicks at once on Next stepped to ' + after2);
+      await page.waitForTimeout(850);
+      const after3 = await page.evaluate(() => { document.getElementById('nextBtn').click(); return window.App.state().card; });
+      assert(after3 === 'boosters', 'a script click 850 ms later was swallowed: ' + after3);
+    },
+  },
+  {
+    name: 'a long hold on a dot opens nothing but still starts a flurry',
+    run: async (t) => {
+      const page = await openPage(t, { size: PHONE, touch: true });
+      await toShuttle(page);
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const d = await page.evaluate(() => window.App.Labels.visible[0]);
+      await touch('touchStart', [[d.x, d.y]]); await page.waitForTimeout(900); await touch('touchEnd', []);
+      await settle(page);
+      assert((await state(page)).card === null, 'a 900 ms hold on a dot opened its card');
+      await page.waitForTimeout(250);
+      await page.touchscreen.tap(d.x + 2, d.y);
+      await settle(page);
+      assert((await state(page)).card === null, 'a tap 250 ms after the hold, at the same spot, opened a card');
+      await page.waitForTimeout(850);
+      const d2 = await page.evaluate((id) => window.App.Labels.visible.find((v) => v.id === id), d.id);
+      await page.touchscreen.tap(d2.x, d2.y);
+      await settle(page);
+      assert((await state(page)).card === d.id, 'a tap after the flurry opened ' + (await state(page)).card);
+    },
+  },
 ];
